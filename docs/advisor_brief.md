@@ -1,7 +1,6 @@
-<!-- GENERATED from Claude_SC_Advisor_Brief.docx by _extract.py. 
-     Canonical grounding source for the Block Coach system prompt (sections 1-3) 
-     and lookup_advisor_principle search. Edit the .docx and re-run, or edit here 
-     directly — this .md is now the source of truth read by obelisk_api. -->
+<!-- Canonical grounding source for the Block Coach system prompt (sections 1-3)
+     and lookup_advisor_principle search. Hand-maintained: this file is the source
+     of truth read by obelisk_api. -->
 
 Claude as S&C Advisor
 Principles Brief — Hybrid Tactical + Climber

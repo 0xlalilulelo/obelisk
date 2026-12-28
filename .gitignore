@@ -47,3 +47,6 @@ Thumbs.db
 # --- Scratch ---
 _*.txt
 _extract.py
+
+# --- Private working documents (never commit) ---
+docs/_private/
