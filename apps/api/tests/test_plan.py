@@ -97,7 +97,9 @@ def test_diff_detects_friday_trap_bar_swap(plan) -> None:  # type: ignore[no-unt
     diff = compute_plan_diff(before, after)
     assert not diff.is_empty()
     paths = " ".join(c.path for c in diff.changes)
-    assert "waves[0]" in paths
+    # Named the way the athlete reads it: which weeks, which day, and the new max.
+    assert "Weeks 1-4 · Fri" in paths and "Wave 1 training max" in paths
+    assert "days_override" not in format_diff(diff)
     assert "trap" in format_diff(diff).lower()
 
 

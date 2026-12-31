@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date
@@ -40,14 +41,21 @@ from obelisk_api.domain.schemas import (
     PrescribedExerciseOut,
     PrescribedSetOut,
     SessionOut,
+    WeekDayOut,
+    WeekOut,
 )
 from obelisk_api.ratelimit import limiter
-from obelisk_api.services import analytics, orchestrator, storage
+from obelisk_api.services import analytics, orchestrator, plan_edits, storage
 from obelisk_api.services.logbook import prior_actuals
-from obelisk_api.services.session import expand_session
+from obelisk_api.services.session import PrescribedExercise, expand_session, expand_week
 from obelisk_api.tools.registry import _plan_summary
 
 router = APIRouter(prefix="/blocks", tags=["blocks"])
+logger = logging.getLogger(__name__)
+
+_TURN_FAILED = (
+    "The coach couldn't finish that reply, so nothing was changed. Please try again in a " "moment."
+)
 
 
 def _profile_or_404(db: Session, user: User) -> AthleteProfile:
@@ -131,6 +139,64 @@ def get_plan(
     return PlanOut(plan=block.plan_json, summary=_plan_summary(plan))
 
 
+def _exercise_out(
+    ex: PrescribedExercise, prior: list[dict[str, Any]] | None = None
+) -> PrescribedExerciseOut:
+    return PrescribedExerciseOut(
+        label=ex.label,
+        kind=ex.kind,
+        lift_key=ex.lift_key,
+        note=ex.note,
+        rest_default_sec=ex.rest_default_sec,
+        sets=[
+            PrescribedSetOut(
+                set_index=s.set_index, pct=s.pct, reps=s.reps, amrap=s.amrap, weight_lb=s.weight_lb
+            )
+            for s in ex.sets
+        ],
+        prior_sets=[LoggedSetOut(**p) for p in (prior or [])],
+    )
+
+
+@router.get("/{block_id}/weeks/{global_week}", response_model=WeekOut)
+@limiter.limit("120/minute")
+def get_week(
+    request: Request,
+    block_id: uuid.UUID,
+    global_week: int,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+) -> WeekOut:
+    """One week of the plan, every day expanded to concrete sets, reps and weights."""
+    block = _owned_block(db, user, block_id)
+    if not block.plan_json:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block has no plan yet")
+    plan = CyclePlan.model_validate(block.plan_json)
+    try:
+        week = expand_week(plan, global_week)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return WeekOut(
+        block_id=block.id,
+        global_week=week.global_week,
+        total_weeks=week.total_weeks,
+        week_in_wave=week.week_in_wave,
+        wave_num=week.wave_num,
+        phase=week.phase,
+        label=week.label,
+        is_deload=week.is_deload,
+        days=[
+            WeekDayOut(
+                day=day.day,
+                session_title=day.session_title,
+                is_rest_day=day.is_rest_day,
+                exercises=[_exercise_out(ex) for ex in day.exercises],
+            )
+            for day in week.days
+        ],
+    )
+
+
 @router.get("/{block_id}/sessions/{session_date}", response_model=SessionOut)
 @limiter.limit("120/minute")
 def get_session(
@@ -150,33 +216,17 @@ def get_session(
     plan = CyclePlan.model_validate(block.plan_json)
     session = expand_session(plan, str(block.id), block.start_date, session_date)
 
-    exercises_out: list[PrescribedExerciseOut] = []
-    for ex in session.exercises:
-        prior = (
-            prior_actuals(db, block.athlete_id, ex.lift_key, ex.label, session_date)
-            if ex.sets
-            else []
+    exercises_out = [
+        _exercise_out(
+            ex,
+            (
+                prior_actuals(db, block.athlete_id, ex.lift_key, ex.label, session_date)
+                if ex.sets
+                else []
+            ),
         )
-        exercises_out.append(
-            PrescribedExerciseOut(
-                label=ex.label,
-                kind=ex.kind,
-                lift_key=ex.lift_key,
-                note=ex.note,
-                rest_default_sec=ex.rest_default_sec,
-                sets=[
-                    PrescribedSetOut(
-                        set_index=s.set_index,
-                        pct=s.pct,
-                        reps=s.reps,
-                        amrap=s.amrap,
-                        weight_lb=s.weight_lb,
-                    )
-                    for s in ex.sets
-                ],
-                prior_sets=[LoggedSetOut(**p) for p in prior],
-            )
-        )
+        for ex in session.exercises
+    ]
 
     return SessionOut(
         block_id=block.id,
@@ -196,6 +246,11 @@ def get_messages(
     block_id: uuid.UUID,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    latest: bool = Query(
+        default=False,
+        description="Return the newest `limit` messages (oldest first) instead of a page "
+        "from `offset`. What a chat view wants: the end of the conversation.",
+    ),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ) -> MessagePage:
@@ -206,6 +261,8 @@ def get_messages(
     total = db.scalar(
         select(func.count()).select_from(Message).where(Message.conversation_id == conv_id)
     )
+    if latest:
+        offset = max((total or 0) - limit, 0)
     rows = db.scalars(
         select(Message)
         .where(Message.conversation_id == conv_id)
@@ -256,8 +313,21 @@ async def chat(
             result = await run_in_threadpool(
                 orchestrator.run_turn, db, block, payload.message, client
             )
-        except Exception as exc:  # surface a user-safe error, log detail server-side
-            yield {"event": "error", "data": json.dumps({"message": str(exc)[:300]})}
+        except Exception:
+            # Keep the cause in the server log; the athlete gets a plain message. Roll
+            # back so a failed turn leaves nothing half-written.
+            logger.exception("chat turn failed for block %s", block_id)
+            db.rollback()
+            yield {"event": "error", "data": json.dumps({"message": _TURN_FAILED})}
+            return
+        # Make the turn durable BEFORE telling the client anything, so the refetch it
+        # does on `done` can never read the state from before this turn.
+        try:
+            db.commit()
+        except Exception:
+            logger.exception("could not save chat turn for block %s", block_id)
+            db.rollback()
+            yield {"event": "error", "data": json.dumps({"message": _TURN_FAILED})}
             return
         for name in result.tool_names:
             yield {"event": "tool_use", "data": json.dumps({"name": name})}
@@ -285,14 +355,27 @@ async def chat(
             ),
         }
 
-    return EventSourceResponse(event_gen())
+    # LF framing: the simplest thing for every client to parse (the spec allows it).
+    return EventSourceResponse(event_gen(), sep="\n")
 
 
-def _staged_edit_or_404(db: Session, block: Block, edit_id: uuid.UUID) -> PlanEdit:
+_EDIT_GONE = (
+    "That change is no longer waiting for approval — it was already accepted, declined or "
+    "replaced. Your plan was not changed just now."
+)
+
+
+def _current_edit_or_409(db: Session, block: Block, edit_id: uuid.UUID) -> PlanEdit:
+    """The edit the athlete is answering, only if it is THE change awaiting approval
+    for the plan as it stands. Anything stale is voided and refused."""
     edit = db.scalar(select(PlanEdit).where(PlanEdit.id == edit_id, PlanEdit.block_id == block.id))
     if edit is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Edit not found")
-    return edit
+    current = plan_edits.current_edit(db, block)
+    if current is None or current.id != edit.id:
+        db.commit()  # keep the stale rows voided even though this request is refused
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_EDIT_GONE)
+    return current
 
 
 @router.post("/{block_id}/edits/{edit_id}/commit", response_model=BlockOut)
@@ -303,18 +386,11 @@ def commit_edit(
     db: Session = Depends(get_db),
 ) -> Block:
     block = _owned_block(db, user, block_id)
-    edit = _staged_edit_or_404(db, block, edit_id)
-    if not edit.staged:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Edit already resolved")
-    pending = (edit.payload or {}).get("pending_plan")
-    if pending is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Edit has no pending plan"
-        )
+    edit = _current_edit_or_409(db, block, edit_id)
+    pending = edit.payload["pending_plan"]
     block.plan_json = pending
     block.program_model = CyclePlan.model_validate(pending).program_model
-    edit.staged = False
-    edit.committed_at = func.now()
+    plan_edits.resolve(edit, committed=True)
     db.flush()
     return block
 
@@ -327,10 +403,8 @@ def reject_edit(
     db: Session = Depends(get_db),
 ) -> PlanEdit:
     block = _owned_block(db, user, block_id)
-    edit = _staged_edit_or_404(db, block, edit_id)
-    if not edit.staged:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Edit already resolved")
-    edit.staged = False  # resolved without committing; plan_json unchanged
+    edit = _current_edit_or_409(db, block, edit_id)
+    plan_edits.resolve(edit, committed=False)  # plan_json unchanged
     db.flush()
     return edit
 

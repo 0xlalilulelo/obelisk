@@ -1,12 +1,12 @@
+import { describeError } from '@obelisk/api-client';
 import type { ChatMessage } from '@obelisk/types';
 import { ArrowUp, Loader2, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { useApi } from '@/lib/api';
-import { queryKeys, useMessages } from '@/lib/queries';
-import { useAppStore } from '@/lib/store';
+import { ErrorNotice } from '@/components/ui/ErrorNotice';
+import { useChatTurn } from '@/lib/chat-turns';
+import { useMessages } from '@/lib/queries';
 import { cn } from '@/lib/utils';
-import { useQueryClient } from '@tanstack/react-query';
 
 function extractText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -28,53 +28,43 @@ function isVisible(m: ChatMessage): boolean {
 }
 
 export function CoachTab({ blockId }: { blockId: string }) {
-  const api = useApi();
-  const qc = useQueryClient();
-  const { data: page } = useMessages(blockId);
-  const setPendingEdit = useAppStore((s) => s.setPendingEdit);
+  const { data: page, error: historyError, refetch: refetchHistory } = useMessages(blockId);
+  // The turn in progress lives outside this component, keyed by Block: it carries on
+  // (and can fail) while the athlete is on another tab or another Block.
+  const { turn, send, dismissFailure } = useChatTurn(blockId);
+  const { streaming, liveText, pendingUser, tools, failed } = turn;
 
   const [input, setInput] = useState('');
-  const [streaming, setStreaming] = useState(false);
-  const [liveText, setLiveText] = useState('');
-  const [pendingUser, setPendingUser] = useState<string | null>(null);
-  const [tools, setTools] = useState<string[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const history = (page?.messages ?? []).filter(isVisible);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
-  }, [history.length, liveText, pendingUser]);
+  }, [history.length, liveText, pendingUser, failed]);
 
-  async function send() {
-    const text = input.trim();
-    if (!text || streaming) return;
+  // A half-typed message belongs to the Block it was typed in.
+  useEffect(() => {
     setInput('');
-    setPendingUser(text);
-    setLiveText('');
-    setTools([]);
-    setStreaming(true);
-    try {
-      await api.streamChat(blockId, text, (event) => {
-        if (event.type === 'token') setLiveText((t) => t + event.text);
-        else if (event.type === 'tool_use') setTools((ts) => [...ts, event.name]);
-        else if (event.type === 'plan_edit')
-          setPendingEdit({ editId: event.edit.edit_id, diff: event.edit.diff });
-        else if (event.type === 'error') setLiveText((t) => t + `\n[error: ${event.message}]`);
-      });
-    } finally {
-      setStreaming(false);
-      setPendingUser(null);
-      setLiveText('');
-      await qc.invalidateQueries({ queryKey: queryKeys.messages(blockId) });
-      await qc.invalidateQueries({ queryKey: queryKeys.block(blockId) });
-    }
+  }, [blockId]);
+
+  async function sendInput() {
+    const text = input;
+    if (!text.trim() || streaming) return;
+    setInput('');
+    await send(text);
   }
 
   return (
     <div className="flex h-full flex-col">
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-6">
-        {history.length === 0 && !pendingUser && (
+        {historyError && (
+          <ErrorNotice
+            message={`Couldn't load this conversation. ${describeError(historyError)}`}
+            onAction={() => void refetchHistory()}
+          />
+        )}
+        {history.length === 0 && !pendingUser && !historyError && (
           <p className="text-body-base text-foreground-muted">
             Ask the Block Coach anything — refine the plan, explain a decision, adapt a week.
           </p>
@@ -96,6 +86,18 @@ export function CoachTab({ blockId }: { blockId: string }) {
       </div>
 
       <div className="shrink-0 border-t border-border-subtle p-4">
+        {failed && (
+          <div className="mb-3 space-y-1.5">
+            <ErrorNotice
+              message={failed.message}
+              onAction={() => void send(failed.text)}
+              onDismiss={dismissFailure}
+            />
+            <p className="truncate px-1 text-body-sm text-foreground-muted">
+              Your message: “{failed.text}”
+            </p>
+          </div>
+        )}
         <div className="flex items-end gap-2 rounded-lg border border-border-subtle bg-surface p-2 focus-within:border-primary-accent">
           <textarea
             value={input}
@@ -103,15 +105,17 @@ export function CoachTab({ blockId }: { blockId: string }) {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                void send();
+                void sendInput();
               }
             }}
             rows={1}
-            placeholder="Acknowledge or request adjustment…"
+            aria-label="Message the coach"
+            placeholder="Ask a question, request a change, or reply to the coach…"
             className="max-h-32 flex-1 resize-none bg-transparent px-2 py-1.5 text-body-base focus:outline-none"
           />
           <button
-            onClick={() => void send()}
+            onClick={() => void sendInput()}
+            aria-label="Send"
             disabled={streaming || !input.trim()}
             className="flex h-8 w-8 items-center justify-center rounded bg-primary text-foreground disabled:opacity-40"
           >
@@ -127,15 +131,7 @@ export function CoachTab({ blockId }: { blockId: string }) {
   );
 }
 
-function Bubble({
-  role,
-  text,
-  cost,
-}: {
-  role: string;
-  text: string;
-  cost?: number | null;
-}) {
+function Bubble({ role, text, cost }: { role: string; text: string; cost?: number | null }) {
   const isUser = role === 'user';
   return (
     <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
@@ -150,9 +146,7 @@ function Bubble({
         {!isUser && <p className="label-caps mb-1 text-primary-accent">Obelisk</p>}
         {text}
         {typeof cost === 'number' && (
-          <p className="mt-1.5 font-mono text-[10px] text-foreground-muted">
-            ${cost.toFixed(4)}
-          </p>
+          <p className="mt-1.5 font-mono text-[10px] text-foreground-muted">${cost.toFixed(4)}</p>
         )}
       </div>
     </div>

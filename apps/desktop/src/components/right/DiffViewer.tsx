@@ -2,30 +2,39 @@ import { Check, Columns2, GitCompareArrows, Loader2, Rows3, X } from 'lucide-rea
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { diffSummary, parseDiff } from '@/lib/diff';
+import { diffSummary, parseDiff, type PendingEdit } from '@/lib/diff';
 import { useCommitEdit, useRejectEdit } from '@/lib/queries';
-import { useAppStore, type PendingEdit } from '@/lib/store';
 import { cn } from '@/lib/utils';
 
 type DiffView = 'unified' | 'split';
 
-export function DiffViewer({ blockId, edit }: { blockId: string; edit: PendingEdit }) {
-  const commit = useCommitEdit(blockId);
-  const reject = useRejectEdit(blockId);
-  const setPendingEdit = useAppStore((s) => s.setPendingEdit);
+interface DiffViewerProps {
+  blockId: string;
+  edit: PendingEdit;
+  /** The athlete pressed Accept or Reject. */
+  onAttempt: () => void;
+  /** That request failed; shown by the parent, which outlives this panel. */
+  onFailure: (error: unknown) => void;
+}
+
+export function DiffViewer({ blockId, edit, onAttempt, onFailure }: DiffViewerProps) {
+  const commit = useCommitEdit(blockId, onFailure);
+  const reject = useRejectEdit(blockId, onFailure);
   const [view, setView] = useState<DiffView>('unified');
 
   const rows = parseDiff(edit.diff);
   const summary = diffSummary(edit.diff);
   const busy = commit.isPending || reject.isPending;
 
-  async function onAccept() {
-    await commit.mutateAsync(edit.editId);
-    setPendingEdit(null);
+  // The panel closes by itself once the server reports no pending change; after a
+  // failure it stays open with the buttons still usable.
+  function onAccept() {
+    onAttempt();
+    commit.mutate(edit.editId);
   }
-  async function onReject() {
-    await reject.mutateAsync(edit.editId);
-    setPendingEdit(null);
+  function onReject() {
+    onAttempt();
+    reject.mutate(edit.editId);
   }
 
   return (
@@ -94,11 +103,18 @@ export function DiffViewer({ blockId, edit }: { blockId: string; edit: PendingEd
       </div>
 
       <div className="space-y-2 border-t border-border-subtle p-4">
-        <Button className="w-full" onClick={() => void onAccept()} disabled={busy}>
-          {commit.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" strokeWidth={1.5} />}
+        <p className="text-body-sm text-foreground-muted">
+          Your plan stays as it is until you accept.
+        </p>
+        <Button className="w-full" onClick={onAccept} disabled={busy}>
+          {commit.isPending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Check className="h-4 w-4" strokeWidth={1.5} />
+          )}
           Accept Change
         </Button>
-        <Button variant="secondary" className="w-full" onClick={() => void onReject()} disabled={busy}>
+        <Button variant="secondary" className="w-full" onClick={onReject} disabled={busy}>
           <X className="h-4 w-4" strokeWidth={1.5} />
           Reject
         </Button>

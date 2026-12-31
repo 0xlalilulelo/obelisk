@@ -9,15 +9,12 @@ describe('useAppStore', () => {
       activeTab: 'plan',
       newBlockOpen: false,
       commandPaletteOpen: false,
-      pendingEdit: null,
     });
   });
 
-  it('sets the active block and clears any pending edit', () => {
-    useAppStore.getState().setPendingEdit({ editId: 'e1', diff: 'x' });
+  it('sets the active block', () => {
     useAppStore.getState().setActiveBlock('block-1');
     expect(useAppStore.getState().activeBlockId).toBe('block-1');
-    expect(useAppStore.getState().pendingEdit).toBeNull();
   });
 
   it('switches the center tab', () => {

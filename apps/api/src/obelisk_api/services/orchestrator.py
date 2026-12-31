@@ -21,13 +21,18 @@ from obelisk_api.agent.system_prompt import build_system_prompt
 from obelisk_api.config import get_settings
 from obelisk_api.db import models as orm
 from obelisk_api.domain.models import Athlete, CyclePlan, EstimatedOneRepMax
-from obelisk_api.services.diff import format_diff
+from obelisk_api.services import plan_edits
 
 _NEW_BLOCK_PROMPT = (
     "Create my training cycle. Goal: {goal}\n\n"
     "Choose the program model that fits me, draft the plan with the tool, then explain "
     "— concisely — the structure. For each major decision cite both the Advisor Brief "
     "principle and the specific baseline number of mine that drives it."
+)
+
+_CEILING_HINT = (
+    "This reply reached the usage limit for a single message, so I stopped there. "
+    "Send another message to continue."
 )
 
 _1RM_FIELDS = set(EstimatedOneRepMax.model_fields)
@@ -155,6 +160,9 @@ def run_turn(
     )
     # In the API we persist to Postgres, not JSON files — neutralize file writes.
     agent_block.save = lambda: None  # type: ignore[method-assign]
+    # A change staged in an earlier turn is still waiting: hand it back to the agent.
+    previous_edit = plan_edits.current_edit(db, db_block)
+    plan_edits.restore_pending(agent_block, previous_edit)
 
     coach = BlockCoach(
         block=agent_block,
@@ -162,6 +170,8 @@ def run_turn(
         system_prompt=build_system_prompt(athlete),
         tracker=CostTracker(model=settings.obelisk_model),
         max_cost_usd=settings.max_cost_usd,
+        context_note=plan_edits.state_note(agent_block),
+        ceiling_hint=_CEILING_HINT,
     )
 
     prior_len = len(agent_block.messages)
@@ -183,27 +193,17 @@ def run_turn(
         latency_ms=latency_ms,
     )
 
-    if agent_block.current_plan is not None:
-        db_block.plan_json = agent_block.current_plan.model_dump()
+    # Write the plan only when the agent actually changed it, so a turn that merely
+    # talks can never overwrite a change accepted in the app while it was running.
+    if agent_block.current_plan is not None and agent_block.current_plan != current_plan:
+        db_block.plan_json = agent_block.current_plan.model_dump(mode="json")
         db_block.program_model = agent_block.current_plan.program_model
 
-    # A staged-but-uncommitted edit becomes an event-sourced PlanEdit row.
-    staged_edit_id = None
-    diff_text = None
-    if agent_block.pending_plan is not None and agent_block.last_diff is not None:
-        diff_text = format_diff(agent_block.last_diff)
-        edit = orm.PlanEdit(
-            block_id=db_block.id,
-            edit_type=agent_block.last_diff.summary[:120],
-            payload={
-                "diff": diff_text,
-                "pending_plan": agent_block.pending_plan.model_dump(),
-            },
-            staged=True,
-        )
-        db.add(edit)
-        db.flush()
-        staged_edit_id = edit.id
+    # Carry the approval gate across turns: resolve what the agent committed or
+    # discarded, and record anything newly staged as an event-sourced PlanEdit row.
+    new_edit = plan_edits.reconcile(db, db_block.id, previous_edit, agent_block)
+    staged_edit_id = new_edit.id if new_edit is not None else None
+    diff_text = new_edit.payload["diff"] if new_edit is not None else None
 
     return TurnResult(
         final_text=final_text,

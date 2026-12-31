@@ -37,6 +37,9 @@ class Block:
     pending_plan: CyclePlan | None = None
     last_diff: PlanDiff | None = None
     messages: list[Message] = field(default_factory=list)
+    # What happened at the approval gate this session, in order: "commit", "discard"
+    # or "draft". Lets the API record exactly which staged changes reached the plan.
+    gate_events: list[str] = field(default_factory=list)
 
     @property
     def run_dir(self) -> Path:

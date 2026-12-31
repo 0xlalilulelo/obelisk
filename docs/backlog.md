@@ -64,3 +64,29 @@ and running mileage (`services/plan_*.py`, `tests/test_plan_fit.py`). Still open
 - **No live agent eval of the new arguments.** The builders are tested deterministically;
   whether the model passes `days_per_week`, `restrictions`, `current_weekly_mileage` etc.
   correctly has not been measured against the real API.
+
+## BL-003 — Gaps left after "core flows work" (2026-12-31)
+
+Found while fixing chat streaming, the approval gate, the Plan tab and error reporting.
+None blocks the five-person beta; each is real.
+
+- **iOS does not use the new server truth.** The iPhone app does not read
+  `block.pending_edit`, has no week view, and still pages messages from the start. Its
+  stream reader is line-based, so the framing change does not affect it. Not built or run
+  since these changes (needs a Mac).
+- **Replies are not streamed as they are written.** The server sends the text in chunks
+  after the whole turn has finished, so the athlete waits with no progress. Done looks
+  like: forward the model's deltas as they arrive.
+- **No timeout or cancel on a chat turn.** If a request never settles, that Block shows
+  "replying…" until the app is reloaded (`apps/desktop/src/lib/chat-turns.ts`).
+- **Accept pressed while the coach is mid-reply.** The accepted change is kept, but if
+  that reply stacked a further edit on the old proposal, the coach says a change is
+  staged that is already void. Done looks like: re-base the stacked edit, or have the
+  coach told it was dropped.
+- **Chat history shows the newest 100 messages only.** There is no "load earlier".
+- **Approval notices are per pane, not per change.** An undismissed "that didn't go
+  through" notice can sit above a later, different proposal.
+- **The desktop app has not been exercised on screen.** Sign-in goes through Clerk's
+  hosted page, so the screens are covered by component tests and a client-to-server
+  end-to-end test (`apps/desktop/src/lib/live-api.e2e.test.ts` against
+  `apps/api/e2e/serve_fake.py`), not by a person clicking through it.

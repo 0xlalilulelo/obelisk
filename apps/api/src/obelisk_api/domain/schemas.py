@@ -52,6 +52,13 @@ class BlockCreateIn(BaseModel):
     program_model: str | None = None
 
 
+class PendingEditOut(BaseModel):
+    """A plan change the coach has staged and the athlete has not yet answered."""
+
+    edit_id: uuid.UUID
+    diff: str
+
+
 class BlockOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -64,6 +71,7 @@ class BlockOut(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     plan_json: dict[str, Any] | None = None
+    pending_edit: PendingEditOut | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -217,6 +225,27 @@ class SessionOut(BaseModel):
     session_title: str
     is_rest_day: bool
     exercises: list[PrescribedExerciseOut]
+
+
+class WeekDayOut(BaseModel):
+    day: str
+    session_title: str
+    is_rest_day: bool
+    exercises: list[PrescribedExerciseOut]
+
+
+class WeekOut(BaseModel):
+    """One week of the plan with concrete sets, reps and weights (Plan tab)."""
+
+    block_id: uuid.UUID
+    global_week: int
+    total_weeks: int
+    week_in_wave: int
+    wave_num: int
+    phase: str | None = None
+    label: str | None = None
+    is_deload: bool = False
+    days: list[WeekDayOut]
 
 
 # --- Wearable ingest (HealthKit) -------------------------------------------

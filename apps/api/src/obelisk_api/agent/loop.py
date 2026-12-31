@@ -76,6 +76,11 @@ class BlockCoach:
     # Hard USD ceiling for the session. None or <= 0 means no limit. When the
     # running total reaches it, the loop stops *before* the next paid call.
     max_cost_usd: float | None = None
+    # Extra, per-turn context appended after the cached system prompt (e.g. whether
+    # a plan change is awaiting approval). Kept out of the cached block on purpose.
+    context_note: str | None = None
+    # What to tell the athlete when the ceiling stops a turn. None = CLI wording.
+    ceiling_hint: str | None = None
 
     @classmethod
     def create(cls, block: Block, max_cost_usd: float | None = None) -> BlockCoach:
@@ -95,6 +100,8 @@ class BlockCoach:
         )
 
     def _ceiling_message(self) -> str:
+        if self.ceiling_hint is not None:
+            return self.ceiling_hint
         return (
             f"[stopped: session cost ${self.tracker.total_usd:.4f} reached the "
             f"${self.max_cost_usd:.2f} ceiling — no further API calls were made. "
@@ -103,13 +110,14 @@ class BlockCoach:
 
     def _system_param(self) -> list[dict[str, object]]:
         # Cache the (large) system prompt so follow-up turns are cheap.
-        return [
-            {
-                "type": "text",
-                "text": self.system_prompt,
-                "cache_control": {"type": "ephemeral"},
-            }
-        ]
+        cached: dict[str, object] = {
+            "type": "text",
+            "text": self.system_prompt,
+            "cache_control": {"type": "ephemeral"},
+        }
+        if not self.context_note:
+            return [cached]
+        return [cached, {"type": "text", "text": self.context_note}]
 
     def _call_api(self, label: str, tools: list[ToolParam]) -> Message:
         start = time.perf_counter()

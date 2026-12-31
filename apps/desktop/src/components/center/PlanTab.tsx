@@ -1,22 +1,37 @@
-import type { CyclePlan, TrainingDay } from '@obelisk/types';
+import { describeError } from '@obelisk/api-client';
+import type { CyclePlan, PlanWeekDay } from '@obelisk/types';
 import { Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { useBlock } from '@/lib/queries';
+import { ErrorNotice } from '@/components/ui/ErrorNotice';
+import { currentWeek, weekdayIndex } from '@/lib/plan';
+import { useBlock, useWeek } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 
-export function PlanTab({ blockId }: { blockId: string }) {
-  const { data: block, isLoading } = useBlock(blockId);
-  const [selectedDay, setSelectedDay] = useState(0);
+import { DayDetail } from './DayDetail';
 
-  if (isLoading) {
+export function PlanTab({ blockId }: { blockId: string }) {
+  const { data: block, isLoading, error, refetch } = useBlock(blockId);
+  const plan = block?.plan_json as CyclePlan | null | undefined;
+  const totalWeeks = Math.max((plan?.waves.length ?? 0) * 4, 1);
+  const thisWeek = currentWeek(block?.start_date, totalWeeks);
+
+  const [week, setWeek] = useState(thisWeek);
+  const [selectedDay, setSelectedDay] = useState(weekdayIndex());
+  // Open on the week the athlete is actually in once the Block has loaded.
+  useEffect(() => setWeek(thisWeek), [blockId, thisWeek]);
+
+  if (isLoading) return <Spinner />;
+  if (error && !block) {
     return (
-      <div className="flex h-full items-center justify-center text-foreground-muted">
-        <Loader2 className="h-5 w-5 animate-spin" />
+      <div className="p-6">
+        <ErrorNotice
+          message={`Couldn't load this Block. ${describeError(error)}`}
+          onAction={() => void refetch()}
+        />
       </div>
     );
   }
-  const plan = block?.plan_json as CyclePlan | null | undefined;
   if (!plan) {
     return (
       <div className="p-8 text-body-base text-foreground-muted">
@@ -25,10 +40,7 @@ export function PlanTab({ blockId }: { blockId: string }) {
     );
   }
 
-  const days = plan.day_template ?? [];
-  const totalWeeks = Math.max(plan.waves.length * 4, 1);
-  const day = days[selectedDay];
-
+  const activeWave = Math.floor((week - 1) / 4);
   return (
     <div className="flex flex-col gap-6 p-6">
       {/* Block header + wave progress */}
@@ -41,49 +53,33 @@ export function PlanTab({ blockId }: { blockId: string }) {
         </div>
         <div className="mt-4 flex gap-2">
           {plan.waves.map((w, i) => (
-            <div key={w.wave_num} className="flex-1">
+            <button
+              key={w.wave_num}
+              className="flex-1 text-left"
+              onClick={() => setWeek(i * 4 + 1)}
+            >
               <div
                 className={cn(
                   'h-1 rounded-full',
-                  i === 0 ? 'bg-primary-accent' : 'bg-border-subtle',
+                  i === activeWave ? 'bg-primary-accent' : 'bg-border-subtle',
                 )}
               />
               <p className="mt-2 text-body-sm text-foreground-muted">
                 Wave {w.wave_num}: {w.phase ?? 'strength'}{' '}
                 <span className="font-mono">({w.week_range})</span>
               </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Week strip */}
-      <section>
-        <p className="label-caps mb-2">Week 1 — day template</p>
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {days.map((d, i) => (
-            <button
-              key={`${d.day}-${i}`}
-              onClick={() => setSelectedDay(i)}
-              className={cn(
-                'min-w-[150px] shrink-0 rounded border p-3 text-left transition-colors',
-                i === selectedDay
-                  ? 'border-primary-accent bg-surface-elevated'
-                  : 'border-border-subtle bg-surface hover:bg-surface-elevated/60',
-              )}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-body-sm font-medium">{d.day}</span>
-                <IntensityChip session={d.session} />
-              </div>
-              <p className="mt-2 truncate text-body-sm text-foreground-muted">{d.session}</p>
             </button>
           ))}
         </div>
       </section>
 
-      {/* Day detail */}
-      {day && <DayDetail day={day} />}
+      <WeekPicker week={week} totalWeeks={totalWeeks} thisWeek={thisWeek} onChange={setWeek} />
+      <WeekView
+        blockId={blockId}
+        week={week}
+        selectedDay={selectedDay}
+        onSelectDay={setSelectedDay}
+      />
 
       {/* Nutrition footer */}
       <section className="flex items-center justify-between rounded border border-border-subtle bg-surface px-4 py-3">
@@ -101,52 +97,113 @@ export function PlanTab({ blockId }: { blockId: string }) {
   );
 }
 
-function DayDetail({ day }: { day: TrainingDay }) {
-  const lifts = day.blocks.filter((b) => b.kind === 'main' || b.kind === 'accessory');
-  const notes = day.blocks.filter((b) => b.kind === 'note');
+function Spinner() {
   return (
-    <section className="rounded-lg border border-border-subtle bg-surface p-5">
-      <h3 className="text-body-base font-semibold">{day.session}</h3>
-      <p className="mt-0.5 font-mono text-body-sm text-foreground-muted">{day.day}</p>
+    <div className="flex h-full items-center justify-center py-10 text-foreground-muted">
+      <Loader2 className="h-5 w-5 animate-spin" />
+    </div>
+  );
+}
 
-      {lifts.length > 0 && (
-        <table className="mt-4 w-full text-body-base">
-          <thead>
-            <tr className="label-caps border-b border-border-subtle text-left">
-              <th className="pb-2 font-semibold">Movement</th>
-              <th className="pb-2 font-semibold">Type</th>
-            </tr>
-          </thead>
-          <tbody className="font-mono">
-            {lifts.map((b, i) => (
-              <tr key={i} className="border-b border-border-subtle/50">
-                <td className="py-2">{b.label}</td>
-                <td className="py-2 text-foreground-muted">{b.kind}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+interface WeekPickerProps {
+  week: number;
+  totalWeeks: number;
+  thisWeek: number;
+  onChange: (week: number) => void;
+}
 
-      {notes.length > 0 && (
-        <ul className="mt-4 space-y-1 text-body-base text-foreground-muted">
-          {notes.map((n, i) => (
-            <li key={i}>• {n.note ?? n.label}</li>
-          ))}
-        </ul>
-      )}
+function WeekPicker({ week, totalWeeks, thisWeek, onChange }: WeekPickerProps) {
+  return (
+    <section>
+      <p className="label-caps mb-2">Week</p>
+      <div className="flex flex-wrap gap-1.5">
+        {Array.from({ length: totalWeeks }, (_, i) => i + 1).map((n) => (
+          <button
+            key={n}
+            onClick={() => onChange(n)}
+            aria-label={`Week ${n}`}
+            aria-pressed={n === week}
+            title={n === thisWeek ? 'This week' : undefined}
+            className={cn(
+              'h-8 min-w-8 rounded border px-2 font-mono text-body-sm transition-colors',
+              n === week
+                ? 'border-primary-accent bg-surface-elevated text-foreground'
+                : 'border-border-subtle bg-surface text-foreground-muted hover:bg-surface-elevated/60',
+              n === thisWeek && n !== week && 'border-primary-accent/50',
+            )}
+          >
+            {n}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
 
-function IntensityChip({ session }: { session: string }) {
-  const s = session.toLowerCase();
-  const { label, cls } =
-    /rest|recover/.test(s)
-      ? { label: 'REST', cls: 'border-border-subtle text-foreground-muted' }
-      : /heavy|strength|deadlift|squat|bench/.test(s)
-        ? { label: 'HARD', cls: 'border-error/40 text-error' }
-        : { label: 'MOD', cls: 'border-copper/40 text-copper' };
+interface WeekViewProps {
+  blockId: string;
+  week: number;
+  selectedDay: number;
+  onSelectDay: (index: number) => void;
+}
+
+function WeekView({ blockId, week, selectedDay, onSelectDay }: WeekViewProps) {
+  const { data, isLoading, error, refetch } = useWeek(blockId, week);
+  if (isLoading) return <Spinner />;
+  if (!data) {
+    // No error yet means the request is on hold (offline), not that it failed.
+    const reason = error ? describeError(error) : 'Waiting for a connection.';
+    return (
+      <ErrorNotice
+        message={`Couldn't load week ${week}. ${reason}`}
+        onAction={() => void refetch()}
+      />
+    );
+  }
+  const day = data.days[selectedDay] ?? data.days[0];
+  const heading = [data.phase, data.label].filter(Boolean).join(' · ');
+  return (
+    <>
+      <section>
+        <p className="label-caps mb-2">
+          Week {data.global_week} of {data.total_weeks}
+          {heading && ` — ${heading}`}
+          {data.is_deload && ' (deload)'}
+        </p>
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {data.days.map((d, i) => (
+            <button
+              key={d.day}
+              onClick={() => onSelectDay(i)}
+              aria-pressed={d === day}
+              className={cn(
+                'min-w-[150px] shrink-0 rounded border p-3 text-left transition-colors',
+                d === day
+                  ? 'border-primary-accent bg-surface-elevated'
+                  : 'border-border-subtle bg-surface hover:bg-surface-elevated/60',
+              )}
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-body-sm font-medium">{d.day}</span>
+                <IntensityChip day={d} />
+              </div>
+              <p className="mt-2 truncate text-body-sm text-foreground-muted">{d.session_title}</p>
+            </button>
+          ))}
+        </div>
+      </section>
+      {day && <DayDetail day={day} />}
+    </>
+  );
+}
+
+function IntensityChip({ day }: { day: PlanWeekDay }) {
+  const hasBarbellWork = day.exercises.some((e) => e.kind === 'main');
+  const { label, cls } = day.is_rest_day
+    ? { label: 'REST', cls: 'border-border-subtle text-foreground-muted' }
+    : hasBarbellWork || /heavy|strength|quality|long/i.test(day.session_title)
+      ? { label: 'HARD', cls: 'border-error/40 text-error' }
+      : { label: 'MOD', cls: 'border-copper/40 text-copper' };
   return (
     <span className={cn('rounded-sm border px-1.5 py-0.5 text-[10px] font-semibold', cls)}>
       {label}

@@ -1,3 +1,9 @@
+/** A staged plan change awaiting the athlete's answer (from `block.pending_edit`). */
+export interface PendingEdit {
+  editId: string;
+  diff: string;
+}
+
 export interface DiffRow {
   path: string;
   before: string;

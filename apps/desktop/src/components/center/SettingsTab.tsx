@@ -1,7 +1,10 @@
 import { useClerk, useUser } from '@clerk/clerk-react';
 import { Activity, Heart, LogOut, Moon, Sun } from 'lucide-react';
 
+import { describeError } from '@obelisk/api-client';
+
 import { Button } from '@/components/ui/button';
+import { ErrorNotice } from '@/components/ui/ErrorNotice';
 import { useProfile } from '@/lib/queries';
 import { useAppStore } from '@/lib/store';
 import { cn } from '@/lib/utils';
@@ -9,7 +12,7 @@ import { cn } from '@/lib/utils';
 export function SettingsTab() {
   const { user } = useUser();
   const { signOut } = useClerk();
-  const { data: profile } = useProfile();
+  const { data: profile, error: profileError, refetch: refetchProfile } = useProfile();
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
 
@@ -24,7 +27,12 @@ export function SettingsTab() {
 
       {/* Profile */}
       <Section title="Profile">
-        {profile ? (
+        {profileError && !profile ? (
+          <ErrorNotice
+            message={`Couldn't load your profile. ${describeError(profileError)}`}
+            onAction={() => void refetchProfile()}
+          />
+        ) : profile ? (
           <dl className="grid grid-cols-2 gap-y-2 text-body-base">
             <Field label="Name" value={profile.name} />
             <Field label="Age" value={String(profile.age)} />

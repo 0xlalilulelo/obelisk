@@ -3,11 +3,6 @@ import { create } from 'zustand';
 export type CenterTab = 'plan' | 'coach' | 'log' | 'analytics' | 'settings';
 export type Theme = 'dark' | 'light';
 
-export interface PendingEdit {
-  editId: string;
-  diff: string;
-}
-
 const THEME_KEY = 'obelisk.theme';
 
 function initialTheme(): Theme {
@@ -24,14 +19,11 @@ interface AppState {
   newBlockOpen: boolean;
   commandPaletteOpen: boolean;
   theme: Theme;
-  /** When set, the right pane swaps from the Today card to the Diff viewer. */
-  pendingEdit: PendingEdit | null;
 
   setActiveBlock: (id: string | null) => void;
   setActiveTab: (tab: CenterTab) => void;
   setNewBlockOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
-  setPendingEdit: (edit: PendingEdit | null) => void;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
 }
@@ -42,13 +34,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   newBlockOpen: false,
   commandPaletteOpen: false,
   theme: initialTheme(),
-  pendingEdit: null,
 
-  setActiveBlock: (id) => set({ activeBlockId: id, pendingEdit: null }),
+  setActiveBlock: (id) => set({ activeBlockId: id }),
   setActiveTab: (tab) => set({ activeTab: tab }),
   setNewBlockOpen: (open) => set({ newBlockOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
-  setPendingEdit: (edit) => set({ pendingEdit: edit }),
   setTheme: (theme) => {
     try {
       localStorage?.setItem(THEME_KEY, theme);

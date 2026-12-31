@@ -1,5 +1,6 @@
-import type { Equipment, PrimaryModality } from '@obelisk/types';
 import { useUser } from '@clerk/clerk-react';
+import { describeError } from '@obelisk/api-client';
+import type { Equipment, PrimaryModality } from '@obelisk/types';
 import { Loader2 } from 'lucide-react';
 import { useState } from 'react';
 
@@ -9,6 +10,7 @@ import { cn } from '@/lib/utils';
 
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { ErrorNotice } from './ui/ErrorNotice';
 
 const MODALITIES: { value: PrimaryModality; label: string }[] = [
   { value: 'strength', label: 'Strength' },
@@ -45,7 +47,15 @@ export function NewBlockModal() {
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   const { user } = useUser();
-  const { data: existing } = useProfile();
+  const {
+    data: existing,
+    isPending: profileLoading,
+    error: profileError,
+    refetch: refetchProfile,
+  } = useProfile();
+  // Saving replaces the whole profile, so the wizard must know what is already there:
+  // carrying on without it would wipe a returning athlete's injuries and lifts.
+  const profileUnknown = existing === undefined;
   const upsertProfile = useUpsertProfile();
   const createBlock = useCreateBlock();
 
@@ -58,6 +68,17 @@ export function NewBlockModal() {
   const [age, setAge] = useState('');
   const [bodyweight, setBodyweight] = useState('');
   const [oneRms, setOneRms] = useState<Record<string, string>>({});
+  // null = untouched, so a returning athlete sees what is already on their profile.
+  const [injuries, setInjuries] = useState<string | null>(null);
+  const [mileage, setMileage] = useState('');
+
+  const savedInjuries = (existing?.injuries ?? [])
+    .map((injury) => String(injury.description ?? '').trim())
+    .filter(Boolean)
+    .join('\n');
+  const injuriesText = injuries ?? savedInjuries;
+  const knownAge = Number(age) || existing?.age || 0;
+  const knownBodyweight = Number(bodyweight) || existing?.bodyweight_lb || 0;
 
   const busy = upsertProfile.isPending || createBlock.isPending;
   const error = upsertProfile.error || createBlock.error;
@@ -72,6 +93,10 @@ export function NewBlockModal() {
     setAge('');
     setBodyweight('');
     setOneRms({});
+    setInjuries(null);
+    setMileage('');
+    upsertProfile.reset();
+    createBlock.reset();
   }
 
   // Entered 1RMs → a clean { lift_key: number } map, dropping blanks/invalid values.
@@ -86,35 +111,51 @@ export function NewBlockModal() {
 
   async function finish() {
     const estimated1rm = { ...(existing?.estimated_1rm ?? {}), ...collectOneRms() };
-    await upsertProfile.mutateAsync({
-      name: existing?.name ?? user?.fullName ?? user?.firstName ?? 'Athlete',
-      age: Number(age) || existing?.age || 30,
-      bodyweight_lb: Number(bodyweight) || existing?.bodyweight_lb || null,
-      sex: existing?.sex ?? null,
-      height_in: existing?.height_in ?? null,
-      resting_hr_bpm: existing?.resting_hr_bpm ?? null,
-      estimated_1rm: estimated1rm,
-      rep_max_known: existing?.rep_max_known ?? null,
-      maf_data: existing?.maf_data ?? null,
-      primary_goals: [goal],
-      equipment,
-      days_per_week: days,
-      injuries: existing?.injuries ?? [],
-      primary_modality: modality,
-    });
-    const block = await createBlock.mutateAsync({ name: name || goal.slice(0, 40), goal });
-    setActiveBlock(block.id);
-    setActiveTab('plan');
-    setOpen(false);
-    reset();
+    const weeklyMiles = Number(mileage);
+    const savedExtras = existing?.maf_data ?? null;
+    try {
+      await upsertProfile.mutateAsync({
+        name: existing?.name ?? user?.fullName ?? user?.firstName ?? 'Athlete',
+        age: knownAge,
+        bodyweight_lb: knownBodyweight,
+        sex: existing?.sex ?? null,
+        height_in: existing?.height_in ?? null,
+        resting_hr_bpm: existing?.resting_hr_bpm ?? null,
+        estimated_1rm: estimated1rm,
+        rep_max_known: existing?.rep_max_known ?? null,
+        // The plan builders read running volume from here; never guess it.
+        maf_data:
+          weeklyMiles > 0
+            ? { ...(savedExtras ?? {}), current_weekly_mileage: weeklyMiles }
+            : savedExtras,
+        primary_goals: [goal],
+        equipment,
+        days_per_week: days,
+        // One injury per line. The coach keeps the affected movements out of the plan.
+        injuries: injuriesText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((description) => ({ description })),
+        primary_modality: modality,
+      });
+      const block = await createBlock.mutateAsync({ name: name || goal.slice(0, 40), goal });
+      setActiveBlock(block.id);
+      setActiveTab('plan');
+      setOpen(false);
+      reset();
+    } catch {
+      // Shown below via the mutation's error state; the wizard stays open to retry.
+    }
   }
 
   const canAdvance =
     (step === 0 && name.trim().length > 0) ||
     (step === 1 && goal.trim().length > 0) ||
     step === 2 ||
-    step === 3 ||
-    step === 4 ||
+    (step === 3 && days >= 1 && days <= 7) ||
+    // Age and bodyweight drive the heart-rate cap, loads and nutrition: never assumed.
+    (step === 4 && knownAge >= 13 && knownAge <= 100 && knownBodyweight > 0) ||
     step === 5;
 
   return (
@@ -133,12 +174,31 @@ export function NewBlockModal() {
           {Array.from({ length: STEPS }).map((_, i) => (
             <div
               key={i}
-              className={cn('h-1.5 w-1.5 rounded-full', i <= step ? 'bg-primary-accent' : 'bg-border-subtle')}
+              className={cn(
+                'h-1.5 w-1.5 rounded-full',
+                i <= step ? 'bg-primary-accent' : 'bg-border-subtle',
+              )}
             />
           ))}
         </div>
 
-        <div className="mt-6 min-h-[180px]">
+        {profileUnknown && (
+          <div className="mt-6 min-h-[180px]">
+            {profileError ? (
+              <ErrorNotice
+                message={`Couldn't load your profile. ${describeError(profileError)}`}
+                onAction={() => void refetchProfile()}
+              />
+            ) : (
+              profileLoading && <Loader2 className="h-5 w-5 animate-spin text-foreground-muted" />
+            )}
+          </div>
+        )}
+
+        <div
+          hidden={profileUnknown}
+          className={cn('mt-6 min-h-[180px]', profileUnknown && 'hidden')}
+        >
           {step === 0 && (
             <Field label="Name this Block" hint="A durable identifier, e.g. “Crucible-25”.">
               <input
@@ -215,6 +275,33 @@ export function NewBlockModal() {
                   />
                 </label>
               </div>
+              <label className="mt-4 block">
+                <span className="label-caps">Injuries or pain (optional, one per line)</span>
+                <textarea
+                  value={injuriesText}
+                  onChange={(e) => setInjuries(e.target.value)}
+                  rows={2}
+                  className="input mt-1 resize-none"
+                  placeholder="e.g. left knee — meniscus repair 2024"
+                />
+              </label>
+              <p className="mt-1 text-body-sm text-foreground-muted">
+                The coach keeps the affected movements out of your plan. It is not medical advice —
+                check with a clinician about anything painful.
+              </p>
+              {(modality === 'endurance' || modality === 'hybrid') && (
+                <label className="mt-4 block">
+                  <span className="label-caps">Miles you run per week now (optional)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={mileage}
+                    onChange={(e) => setMileage(e.target.value)}
+                    className="input mt-1 w-28 font-mono"
+                    placeholder="—"
+                  />
+                </label>
+              )}
             </Field>
           )}
           {step === 5 && (
@@ -230,9 +317,7 @@ export function NewBlockModal() {
                       type="number"
                       min={0}
                       value={oneRms[lift.key] ?? ''}
-                      onChange={(e) =>
-                        setOneRms((m) => ({ ...m, [lift.key]: e.target.value }))
-                      }
+                      onChange={(e) => setOneRms((m) => ({ ...m, [lift.key]: e.target.value }))}
                       className="input mt-1 font-mono"
                       placeholder="—"
                     />
@@ -243,11 +328,18 @@ export function NewBlockModal() {
           )}
         </div>
 
-        {error && (
-          <p className="mt-2 text-body-sm text-error">{(error as Error).message}</p>
+        {error && <ErrorNotice className="mt-2" message={describeError(error)} />}
+        {busy && (
+          <p className="mt-2 text-body-sm text-foreground-muted">
+            The coach is designing your plan. This usually takes about a minute — keep this window
+            open.
+          </p>
         )}
 
-        <div className="mt-6 flex items-center justify-between">
+        <div
+          hidden={profileUnknown}
+          className={cn('mt-6 flex items-center justify-between', profileUnknown && 'hidden')}
+        >
           <Button
             variant="ghost"
             size="sm"
@@ -261,7 +353,7 @@ export function NewBlockModal() {
               Continue
             </Button>
           ) : (
-            <Button size="sm" onClick={finish} disabled={busy}>
+            <Button size="sm" onClick={() => void finish()} disabled={busy}>
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               {busy ? 'Designing…' : 'Create Block'}
             </Button>

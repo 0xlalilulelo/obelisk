@@ -7,12 +7,7 @@
 export type Equipment = 'bodyweight' | 'minimal' | 'home_gym' | 'full_gym';
 export type ProgramModel = 'hybrid_531' | 'linear_novice' | 'marathon_block';
 export type BlockPhase = 'active' | 'completed' | 'archived';
-export type PrimaryModality =
-  | 'strength'
-  | 'hybrid'
-  | 'endurance'
-  | 'climbing'
-  | 'tactical';
+export type PrimaryModality = 'strength' | 'hybrid' | 'endurance' | 'climbing' | 'tactical';
 
 export interface AthleteProfile {
   id: string;
@@ -94,6 +89,12 @@ export interface CyclePlan {
   week_overrides: Record<string, TrainingDay[]>;
 }
 
+/** A plan change the coach has staged and the athlete has not yet answered. */
+export interface PendingEditInfo {
+  edit_id: string;
+  diff: string;
+}
+
 export interface Block {
   id: string;
   athlete_id: string;
@@ -104,6 +105,7 @@ export interface Block {
   start_date?: string | null;
   end_date?: string | null;
   plan_json?: CyclePlan | null;
+  pending_edit?: PendingEditInfo | null;
   created_at: string;
   updated_at: string;
 }
@@ -116,6 +118,57 @@ export type BlockSummary = Pick<
 export interface PlanResponse {
   plan: CyclePlan | null;
   summary: string;
+}
+
+/** One prescribed set: weight is null for bodyweight / untracked lifts. */
+export interface PrescribedSet {
+  set_index: number;
+  pct: number;
+  reps: number;
+  amrap: boolean;
+  weight_lb: number | null;
+}
+
+export interface PrescribedExercise {
+  label: string;
+  kind: 'main' | 'accessory' | 'note';
+  lift_key?: string | null;
+  note?: string | null;
+  rest_default_sec: number;
+  sets: PrescribedSet[];
+}
+
+export interface PlanWeekDay {
+  day: string;
+  session_title: string;
+  is_rest_day: boolean;
+  exercises: PrescribedExercise[];
+}
+
+/** One week of the plan with concrete sets, reps and weights (GET /v1/blocks/{id}/weeks/{n}). */
+export interface PlanWeek {
+  block_id: string;
+  global_week: number;
+  total_weeks: number;
+  week_in_wave: number;
+  wave_num: number;
+  phase?: string | null;
+  label?: string | null;
+  is_deload: boolean;
+  days: PlanWeekDay[];
+}
+
+/** The prescribed session for one calendar date (GET /v1/blocks/{id}/sessions/{date}). */
+export interface PrescribedSession {
+  block_id: string;
+  date: string;
+  global_week: number;
+  week_in_wave: number;
+  wave_num: number;
+  day: string;
+  session_title: string;
+  is_rest_day: boolean;
+  exercises: PrescribedExercise[];
 }
 
 /** Analytics: per-lift e1RM time series (GET /v1/athlete/analytics/lifts). */

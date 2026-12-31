@@ -30,3 +30,37 @@ Postgres while preserving the validated diff-then-commit flow.
 - `plan_json` stays compact (template-level), keeping agent token cost low as validated.
 - Trade-off: applying a committed edit mutates `plan_json` in place, so the edit log is
   the audit trail, not a full plan-version history. Full versioned snapshots deferred.
+
+## Amendment — 2026-12-31: the approval gate spans chat turns
+
+The in-memory `Block` is rebuilt on every request, and the staged change was not being
+restored into it. A change proposed in one message was therefore invisible to the next:
+"yes, go ahead" in chat reached `commit_plan_update` with nothing to commit, and only the
+app's Accept button worked.
+
+- `services/plan_edits.py` restores the newest staged `plan_edits` row into
+  `pending_plan` before a turn and reconciles after it: committed in chat → the row is
+  resolved with `committed_at`; declined (`discard_plan_update`) or replaced by a further
+  edit → resolved without it; untouched → left staged.
+- **At most one staged edit per Block.** A follow-up edit stacks on the staged plan and
+  replaces the row, so there is exactly one thing to approve.
+- **A staged edit is only valid for the plan it was built on.** Each row stores `base`,
+  a fingerprint of the committed plan at staging time. If `plan_json` has changed since,
+  or the row predates fingerprints, or its plan cannot be read back, it is void: never
+  offered in `pending_edit`, never restored to the coach, and refused with 409 by the
+  commit/reject endpoints. This is what stops a leftover row from overwriting a newer plan.
+- **Nothing invalid can be staged.** Tools mutate the plan object in place, which skips
+  validation, so `_stage` re-validates the result as it will be stored and refuses it
+  otherwise; `swap_lift` only accepts lifts the plan model can track.
+- **The log records what really happened.** The agent's Block notes each commit, discard
+  and redraft in order, so "yes, and also…" (commit, then a new proposal in one reply) is
+  recorded as one committed edit and one staged edit.
+- **A turn that only talks does not write `plan_json`,** so it cannot undo a change
+  accepted in the app while it was running.
+- `GET /v1/blocks/{id}` returns `pending_edit` (`edit_id`, `diff`) so a client can show
+  the approval panel after a reload or on another device.
+- The coach is told the gate's state each turn through a short, uncached second system
+  block (staged + diff, or nothing staged), so a change accepted with the button is not
+  mistaken for one still pending.
+- The diff (`services/diff.py`) is written for the athlete — "Weeks 1-4 · Fri: Deadlift →
+  Trap Bar Deadlift" — rather than as paths into `plan_json`.

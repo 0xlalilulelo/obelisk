@@ -1,6 +1,9 @@
-import type { CyclePlan } from '@obelisk/types';
+import { describeError } from '@obelisk/api-client';
+import type { CyclePlan, PrescribedSession } from '@obelisk/types';
 
-import { useBlock } from '@/lib/queries';
+import { ErrorNotice } from '@/components/ui/ErrorNotice';
+import { exerciseSummary } from '@/lib/plan';
+import { useBlock, useTodaySession } from '@/lib/queries';
 
 const METRICS = [
   { label: 'Morning Bodyweight', value: '—' },
@@ -10,25 +13,23 @@ const METRICS = [
 
 export function TodayCard({ blockId }: { blockId: string | null }) {
   const { data: block } = useBlock(blockId);
+  const { data: session, error, refetch } = useTodaySession(blockId);
   const plan = block?.plan_json as CyclePlan | null | undefined;
-  const today = plan?.day_template?.[0];
+  const totalWeeks = (plan?.waves.length ?? 0) * 4;
 
   return (
     <div className="flex flex-col gap-6 p-5">
       <section>
         <p className="label-caps mb-2">Today&apos;s session</p>
-        {today ? (
-          <div className="rounded-lg border border-border-subtle bg-background p-4">
-            <p className="font-mono text-body-sm text-foreground-muted">{today.day}</p>
-            <p className="mt-1 text-body-base font-semibold">{today.session}</p>
-            <ul className="mt-3 space-y-1 text-body-sm text-foreground-muted">
-              {today.blocks.slice(0, 5).map((b, i) => (
-                <li key={i}>• {b.label}</li>
-              ))}
-            </ul>
-          </div>
+        {error && session === undefined ? (
+          <ErrorNotice
+            message={`Couldn't load today's session. ${describeError(error)}`}
+            onAction={() => void refetch()}
+          />
+        ) : blockId && session === undefined ? (
+          <p className="text-body-sm text-foreground-muted">Loading today&apos;s session…</p>
         ) : (
-          <p className="text-body-sm text-foreground-muted">No active session.</p>
+          <TodaySession session={session ?? null} totalWeeks={totalWeeks} />
         )}
       </section>
 
@@ -58,6 +59,44 @@ export function TodayCard({ blockId }: { blockId: string | null }) {
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+function TodaySession({
+  session,
+  totalWeeks,
+}: {
+  session: PrescribedSession | null;
+  totalWeeks: number;
+}) {
+  if (!session) {
+    return <p className="text-body-sm text-foreground-muted">No active session.</p>;
+  }
+  if (totalWeeks > 0 && session.global_week > totalWeeks) {
+    return (
+      <p className="text-body-sm text-foreground-muted">
+        This Block&apos;s {totalWeeks}-week plan is complete. Ask the Coach what comes next.
+      </p>
+    );
+  }
+  const resting = session.is_rest_day || /^rest/i.test(session.session_title);
+  return (
+    <div className="rounded-lg border border-border-subtle bg-background p-4">
+      <p className="font-mono text-body-sm text-foreground-muted">
+        {session.day} · week {session.global_week}
+      </p>
+      <p className="mt-1 text-body-base font-semibold">
+        {resting ? 'Rest day' : session.session_title}
+      </p>
+      <ul className="mt-3 space-y-2 text-body-sm">
+        {session.exercises.map((exercise, i) => (
+          <li key={`${exercise.label}-${i}`}>
+            <p className="text-foreground">{exercise.label}</p>
+            <p className="line-clamp-2 text-foreground-muted">{exerciseSummary(exercise)}</p>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

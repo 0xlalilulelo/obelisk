@@ -123,6 +123,21 @@ class Block(Base):
         back_populates="block", cascade="all, delete-orphan"
     )
 
+    @property
+    def pending_edit(self) -> dict[str, Any] | None:
+        """The staged change awaiting the athlete's approval, if any.
+
+        Only an edit built on the plan as it is stored now counts; see
+        ``services.plan_edits`` for the rules."""
+        from obelisk_api.services import plan_edits
+
+        base = plan_edits.fingerprint(self.plan_json)
+        valid = [edit for edit in self.plan_edits if plan_edits.is_valid_for(edit, base)]
+        if not valid:
+            return None
+        latest = max(valid, key=lambda edit: edit.created_at)
+        return {"edit_id": latest.id, "diff": str(latest.payload.get("diff", ""))}
+
 
 class Conversation(Base):
     """Per-block chat thread."""

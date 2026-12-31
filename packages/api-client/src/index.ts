@@ -15,9 +15,15 @@ import type {
   ChatStreamEvent,
   CreateBlockInput,
   PlanResponse,
-  SseDone,
-  SsePlanEdit,
+  PlanWeek,
+  PrescribedSession,
 } from '@obelisk/types';
+
+import { ApiError, StreamInterruptedError } from './errors';
+import { createSseParser } from './sse';
+
+export { ApiError, StreamInterruptedError, describeError } from './errors';
+export { createSseParser, parseFrame, type SseParser } from './sse';
 
 export interface ClientConfig {
   baseUrl: string;
@@ -25,14 +31,16 @@ export interface ClientConfig {
   getToken: () => Promise<string | null>;
 }
 
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = 'ApiError';
+/** Read FastAPI's `{ "detail": ... }` error body, falling back to the status text. */
+async function errorDetail(resp: Response): Promise<string> {
+  try {
+    const body: unknown = await resp.json();
+    const detail = (body as { detail?: unknown } | null)?.detail;
+    if (typeof detail === 'string' && detail) return detail;
+  } catch {
+    /* non-JSON error body */
   }
+  return resp.statusText || `Request failed (${resp.status})`;
 }
 
 export function createClient({ baseUrl, getToken }: ClientConfig) {
@@ -48,16 +56,7 @@ export function createClient({ baseUrl, getToken }: ClientConfig) {
       ...(init.headers ?? {}),
     };
     const resp = await fetch(`${baseUrl}${path}`, { ...init, headers });
-    if (!resp.ok) {
-      let detail = resp.statusText;
-      try {
-        const body = await resp.json();
-        detail = (body as { detail?: string }).detail ?? detail;
-      } catch {
-        /* non-JSON error body */
-      }
-      throw new ApiError(resp.status, detail);
-    }
+    if (!resp.ok) throw new ApiError(resp.status, await errorDetail(resp));
     if (resp.status === 204) return undefined as T;
     return (await resp.json()) as T;
   }
@@ -72,9 +71,15 @@ export function createClient({ baseUrl, getToken }: ClientConfig) {
     listBlocks: () => request<BlockSummary[]>('/v1/blocks'),
     getBlock: (id: string) => request<Block>(`/v1/blocks/${id}`),
     getPlan: (id: string) => request<PlanResponse>(`/v1/blocks/${id}/plan`),
-    getMessages: (id: string, limit = 50, offset = 0) =>
+    /** One plan week, every day expanded to concrete sets, reps and weights. */
+    getWeek: (id: string, week: number) => request<PlanWeek>(`/v1/blocks/${id}/weeks/${week}`),
+    /** The prescribed session for a calendar date (YYYY-MM-DD). */
+    getSession: (id: string, isoDate: string) =>
+      request<PrescribedSession>(`/v1/blocks/${id}/sessions/${isoDate}`),
+    /** The newest `limit` messages of the conversation, oldest first. */
+    getMessages: (id: string, limit = 100) =>
       request<{ messages: ChatMessage[]; total: number; limit: number; offset: number }>(
-        `/v1/blocks/${id}/messages?limit=${limit}&offset=${offset}`,
+        `/v1/blocks/${id}/messages?limit=${limit}&latest=true`,
       ),
     createBlock: (body: CreateBlockInput) =>
       request<Block>('/v1/blocks', { method: 'POST', body: JSON.stringify(body) }),
@@ -88,7 +93,11 @@ export function createClient({ baseUrl, getToken }: ClientConfig) {
       ),
     getLiftAnalytics: () => request<AnalyticsLifts>('/v1/athlete/analytics/lifts'),
 
-    /** Stream a chat turn over SSE, invoking onEvent for each parsed event. */
+    /**
+     * Stream a chat turn over SSE, invoking onEvent for each parsed event.
+     * Rejects with ApiError if the request is refused, and with
+     * StreamInterruptedError if the stream closes before a `done` or `error` event.
+     */
     async streamChat(
       blockId: string,
       message: string,
@@ -106,53 +115,26 @@ export function createClient({ baseUrl, getToken }: ClientConfig) {
         body: JSON.stringify({ message }),
         signal,
       });
-      if (!resp.ok || !resp.body) {
-        throw new ApiError(resp.status, `chat stream failed (${resp.status})`);
-      }
+      if (!resp.ok) throw new ApiError(resp.status, await errorDetail(resp));
+      if (!resp.body) throw new StreamInterruptedError();
+
+      let finished = false;
+      const parser = createSseParser((event) => {
+        if (event.type === 'done' || event.type === 'error') finished = true;
+        onEvent(event);
+      });
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = '';
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx: number;
-        while ((idx = buffer.indexOf('\n\n')) !== -1) {
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          const parsed = parseFrame(frame);
-          if (parsed) onEvent(parsed);
-        }
+        parser.push(decoder.decode(value, { stream: true }));
       }
+      parser.push(decoder.decode());
+      parser.end();
+      if (!finished) throw new StreamInterruptedError();
     },
   };
 }
 
 export type ObeliskClient = ReturnType<typeof createClient>;
-
-function parseFrame(frame: string): ChatStreamEvent | null {
-  let event = 'message';
-  const dataLines: string[] = [];
-  for (const line of frame.split('\n')) {
-    if (line.startsWith('event:')) event = line.slice(6).trim();
-    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-  }
-  if (dataLines.length === 0) return null;
-  const data = JSON.parse(dataLines.join('\n')) as Record<string, unknown>;
-  switch (event) {
-    case 'open':
-      return { type: 'open', block_id: String(data.block_id) };
-    case 'tool_use':
-      return { type: 'tool_use', name: String(data.name) };
-    case 'token':
-      return { type: 'token', text: String(data.text) };
-    case 'plan_edit':
-      return { type: 'plan_edit', edit: data as unknown as SsePlanEdit };
-    case 'done':
-      return { type: 'done', done: data as unknown as SseDone };
-    case 'error':
-      return { type: 'error', message: String(data.message) };
-    default:
-      return null;
-  }
-}

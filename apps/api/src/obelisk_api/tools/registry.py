@@ -12,12 +12,15 @@ Two groups of tools:
 from __future__ import annotations
 
 import json
-from typing import cast
+from typing import cast, get_args
+
+from pydantic import ValidationError
 
 from obelisk_api.agent.block import Block
 from obelisk_api.domain.models import (
     CyclePlan,
     DayType,
+    LiftKey,
     MovementPattern,
     TemplateName,
     TrainingBlock,
@@ -38,6 +41,9 @@ from obelisk_api.services.planbuilder import (
 )
 from obelisk_api.services.render import render_plan
 from obelisk_api.tools import deterministic as tools
+
+# Every main lift the plan model can carry a training max for.
+_LIFT_KEYS: tuple[str, ...] = get_args(LiftKey)
 
 ToolSpec = dict[str, object]
 
@@ -223,7 +229,7 @@ def tool_specs() -> list[ToolSpec]:
                         "enum": ["whole_cycle", "wave_1", "wave_2", "wave_3"],
                     },
                     "day": {"type": "string", "description": "Mon/Tue/Wed/Thu/Fri/Sat/Sun"},
-                    "new_lift_key": {"type": "string"},
+                    "new_lift_key": {"type": "string", "enum": list(_LIFT_KEYS)},
                     "new_display_name": {"type": "string"},
                     "new_est_1rm": {"type": "integer"},
                 },
@@ -286,6 +292,12 @@ def tool_specs() -> list[ToolSpec]:
             "name": "commit_plan_update",
             "description": "Apply the pending staged change after the athlete approves; re-renders "
             "the xlsx. Only call this once the athlete has explicitly approved the diff.",
+            "input_schema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "discard_plan_update",
+            "description": "Throw away the pending staged change when the athlete declines "
+            "it. The plan is left exactly as it was.",
             "input_schema": {"type": "object", "properties": {}},
         },
         {
@@ -424,6 +436,8 @@ def _draft(block: Block, args: dict[str, object]) -> str:
     block.current_plan = plan
     block.name = title
     block.pending_plan = None
+    block.last_diff = None
+    block.gate_events.append("draft")
     render_plan(plan, str(block.xlsx_path))
     block.save()
 
@@ -506,6 +520,17 @@ def _edit_base(block: Block) -> CyclePlan:
 def _stage(block: Block, updated: CyclePlan) -> str:
     """Diff a proposed plan against the committed plan, stage it, return the diff."""
     assert block.current_plan is not None
+    # Tools edit the plan object in place, which skips validation. Check the result as
+    # it will be stored: a plan that cannot be read back must never reach the gate.
+    try:
+        updated = CyclePlan.model_validate(updated.model_dump(mode="json"))
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return (
+            "That change would make the plan invalid, so nothing was staged "
+            f"({where}: {first['msg']}). Adjust the request and try again."
+        )
     diff = compute_plan_diff(block.current_plan, updated)
     if diff.is_empty():
         return "That change produces no difference from the current plan."
@@ -534,6 +559,11 @@ def _swap_lift(block: Block, args: dict[str, object]) -> str:
         return f"scope must be one of {sorted(_SCOPE_TO_WAVES)}"
     day_name = str(args["day"]).strip()[:3].title()
     new_lift_key = str(args["new_lift_key"])
+    if new_lift_key not in _LIFT_KEYS:
+        return (
+            f"'{new_lift_key}' is not a lift this plan can track. new_lift_key must be one "
+            f"of {list(_LIFT_KEYS)}. Nothing was staged."
+        )
     new_label = str(args["new_display_name"])
     new_est_1rm = args.get("new_est_1rm")
 
@@ -677,9 +707,19 @@ def _commit(block: Block) -> str:
         return "No pending change to commit. Stage one with swap_lift or override_week first."
     block.current_plan = block.pending_plan
     block.pending_plan = None
+    block.gate_events.append("commit")
     render_plan(block.current_plan, str(block.xlsx_path))
     block.save()
-    return f"Committed. Re-rendered workbook: {block.xlsx_path}"
+    return "Committed. The change is now part of the athlete's plan."
+
+
+def _discard(block: Block) -> str:
+    if block.pending_plan is None:
+        return "No pending change to discard."
+    block.pending_plan = None
+    block.last_diff = None
+    block.gate_events.append("discard")
+    return "Discarded the staged change. The plan is unchanged."
 
 
 def dispatch(block: Block, name: str, tool_input: dict[str, object]) -> str:
@@ -700,6 +740,8 @@ def dispatch(block: Block, name: str, tool_input: dict[str, object]) -> str:
             return _set_day_across_weeks(block, tool_input)
         if name == "commit_plan_update":
             return _commit(block)
+        if name == "discard_plan_update":
+            return _discard(block)
         if name == "show_plan_diff":
             return format_diff(block.last_diff) if block.last_diff else "No diff available yet."
         return f"Unknown tool: {name}"
