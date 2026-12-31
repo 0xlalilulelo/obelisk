@@ -17,6 +17,7 @@ from sse_starlette.sse import EventSourceResponse
 from starlette.concurrency import run_in_threadpool
 
 from obelisk_api.auth.clerk import require_user
+from obelisk_api.config import get_settings
 from obelisk_api.db.base import get_db
 from obelisk_api.db.models import (
     AthleteProfile,
@@ -45,7 +46,7 @@ from obelisk_api.domain.schemas import (
     WeekOut,
 )
 from obelisk_api.ratelimit import limiter
-from obelisk_api.services import analytics, orchestrator, plan_edits, storage
+from obelisk_api.services import analytics, orchestrator, plan_edits, storage, usage
 from obelisk_api.services.logbook import prior_actuals
 from obelisk_api.services.session import PrescribedExercise, expand_session, expand_week
 from obelisk_api.tools.registry import _plan_summary
@@ -79,8 +80,44 @@ def _owned_block(db: Session, user: User, block_id: uuid.UUID) -> Block:
     return block
 
 
+def _reserve_turn(db: Session, user: User, kind: str) -> uuid.UUID:
+    """Set aside the budget for one coach turn, or refuse (429) before anything is spent."""
+    try:
+        return usage.reserve(db, user.id, kind)
+    except usage.LimitReachedError as limit:
+        logger.warning("spend limit reached scope=%s user=%s", limit.scope, user.id)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=limit.message,
+            headers={"Retry-After": str(limit.retry_after_s)},
+        ) from limit
+
+
+def _settle_failed_turn(db: Session, reservation_id: uuid.UUID, spend: usage.Spend | None) -> None:
+    """After rolling back a failed turn: charge what it really spent, or free the
+    budget if no paid call was made. ``None`` (cost unknown) leaves the reservation
+    counting until it expires. If even this fails the reservation simply stays, which
+    over-counts rather than loses the spend."""
+    try:
+        usage.settle(db, reservation_id, spend)
+        db.commit()
+    except Exception:
+        logger.exception("could not settle the cost of a failed turn (%s)", reservation_id)
+        db.rollback()
+
+
+def _spend_of(exc: BaseException, kind: str) -> usage.Spend:
+    """What a failed turn cost: carried by ``TurnFailedError``; anything raised before
+    the coach was set up made no paid call."""
+    if isinstance(exc, orchestrator.TurnFailedError):
+        return exc.spend
+    return usage.Spend(kind=kind, model="", tokens_in=0, tokens_out=0, cost_usd=0.0)
+
+
 @router.post("", response_model=BlockOut, status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/hour")
 def create_block(
+    request: Request,
     payload: BlockCreateIn,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
@@ -92,9 +129,23 @@ def create_block(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Profile needs a bodyweight before the coach can plan.",
         )
-    block = orchestrator.create_block(
-        db, profile, payload.name, payload.goal, client, payload.program_model
-    )
+    user_id = user.id
+    reservation = _reserve_turn(db, user, "block_creation")
+    paid: usage.Spend | None = None
+    try:
+        block = orchestrator.create_block(
+            db, profile, payload.name, payload.goal, client, payload.program_model, reservation
+        )
+        paid = usage.settled_spend(db, reservation)
+        db.commit()  # here, not at the end of the request: a failure must still be charged
+    except Exception as exc:
+        logger.exception("block creation failed for user %s", user_id)
+        db.rollback()
+        spent = exc.spend if isinstance(exc, orchestrator.TurnFailedError) else paid
+        _settle_failed_turn(db, reservation, spent)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_TURN_FAILED
+        ) from exc
     analytics.capture(
         str(user.id),
         "block_created",
@@ -288,7 +339,9 @@ def _chunk_text(text: str, words_per_chunk: int = 6) -> list[str]:
 
 
 @router.post("/{block_id}/chat")
+@limiter.limit("20/minute")
 async def chat(
+    request: Request,
     block_id: uuid.UUID,
     payload: ChatIn,
     user: User = Depends(require_user),
@@ -297,6 +350,7 @@ async def chat(
 ) -> EventSourceResponse:
     """Append a user message, run the agent loop, stream the response over SSE."""
     block = _owned_block(db, user, block_id)
+    reservation = _reserve_turn(db, user, "chat")
     _adapt_words = ("swap", "change", "adapt", "replace", "adjust", "lighter", "heavier")
     analytics.capture(
         str(user.id),
@@ -308,16 +362,22 @@ async def chat(
     )
 
     async def event_gen() -> AsyncIterator[dict[str, Any]]:
-        yield {"event": "open", "data": json.dumps({"block_id": str(block_id)})}
+        try:
+            yield {"event": "open", "data": json.dumps({"block_id": str(block_id)})}
+        except BaseException as gone:
+            # The client left before the turn started: nothing was spent, free the budget.
+            _settle_failed_turn(db, reservation, _spend_of(gone, "chat"))
+            raise
         try:
             result = await run_in_threadpool(
-                orchestrator.run_turn, db, block, payload.message, client
+                orchestrator.run_turn, db, block, payload.message, client, "chat", reservation
             )
-        except Exception:
+        except Exception as exc:
             # Keep the cause in the server log; the athlete gets a plain message. Roll
             # back so a failed turn leaves nothing half-written.
             logger.exception("chat turn failed for block %s", block_id)
             db.rollback()
+            _settle_failed_turn(db, reservation, _spend_of(exc, "chat"))
             yield {"event": "error", "data": json.dumps({"message": _TURN_FAILED})}
             return
         # Make the turn durable BEFORE telling the client anything, so the refetch it
@@ -327,6 +387,15 @@ async def chat(
         except Exception:
             logger.exception("could not save chat turn for block %s", block_id)
             db.rollback()
+            # The reply was paid for even though it could not be saved.
+            paid = usage.Spend(
+                kind="chat",
+                model=get_settings().obelisk_model,
+                tokens_in=result.tokens_in,
+                tokens_out=result.tokens_out,
+                cost_usd=result.cost_usd,
+            )
+            _settle_failed_turn(db, reservation, paid)
             yield {"event": "error", "data": json.dumps({"message": _TURN_FAILED})}
             return
         for name in result.tool_names:

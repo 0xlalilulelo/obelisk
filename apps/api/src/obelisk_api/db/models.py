@@ -292,3 +292,28 @@ class PlanEdit(Base):
     block: Mapped[Block] = relationship(back_populates="plan_edits")
 
     __table_args__ = (Index("ix_plan_edits_block_created", "block_id", "created_at"),)
+
+
+class UsageEvent(Base):
+    """One coach turn's cost. A ledger: it outlives the Block and the account it paid
+    for, so deleting either never refunds a spend limit (see ``services.usage``)."""
+
+    __tablename__ = "usage_events"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String)
+    model: Mapped[str] = mapped_column(String, default="")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # True while the turn is running: ``cost_usd`` is then the amount set aside for it.
+    pending: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_usage_events_user_created", "user_id", "created_at"),
+        Index("ix_usage_events_created", "created_at"),
+    )

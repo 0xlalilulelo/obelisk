@@ -31,7 +31,10 @@ export function describeError(error: unknown): string {
       return error.message || 'This needs an active subscription.';
     }
     if (error.status === 429) {
-      return 'Too many requests just now. Wait a minute and try again.';
+      // A usage limit comes with its own explanation (when it resets); a burst of
+      // requests only says "Rate limit exceeded".
+      const explained = error.message && !error.message.startsWith('Rate limit exceeded');
+      return explained ? error.message : 'Too many requests just now. Wait a minute and try again.';
     }
     if (error.status >= 500) {
       return 'The server had a problem. Nothing was changed — try again in a moment.';

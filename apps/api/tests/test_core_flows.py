@@ -281,7 +281,7 @@ def test_a_failed_turn_reports_a_safe_message_and_logs_the_cause(
     assert "try again" in message.lower()
     # The real cause is in the server log, attached to the failing turn.
     logged = [r for r in caplog.records if r.exc_info and "chat turn failed" in r.getMessage()]
-    assert logged and "sk-secret-123" in str(logged[0].exc_info[1])
+    assert logged and "sk-secret-123" in str(logged[0].exc_info[1].__cause__)
 
 
 def test_a_turn_that_fails_while_saving_leaves_nothing_half_written(
@@ -605,3 +605,43 @@ def test_diff_names_the_lift_when_the_label_stays_the_same(
     change = diff.changes[0]
     assert change.before != change.after
     assert "trap bar deadlift" in change.after and "trap bar" not in change.before
+
+
+# --- numbers come from the athlete, not from the coach ---------------------------
+
+
+def test_swap_refuses_a_max_the_athlete_never_gave(
+    client: Client, fake_anthropic: FakeAnthropic
+) -> None:
+    """Seen with the real model: it made up a trap-bar max and built the swap on it."""
+    c, _ = client
+    bid = _new_block(c, fake_anthropic)
+    invented = {**_SWAP_FRI, "scope": "whole_cycle", "new_est_1rm": 325}
+    fake_anthropic.queue(*_tool_turn("swap_lift", invented, "What have you pulled on a trap bar?"))
+    events = _chat(c, bid, "Swap my deadlift day to trap bar deadlift for the whole plan.")
+    assert not any(name == "plan_edit" for name, _ in events)
+    refusal = _last_tool_result(fake_anthropic)
+    assert "new_est_1rm" in refusal and "ask" in refusal.lower()
+    assert c.get(f"/v1/blocks/{bid}").json()["pending_edit"] is None
+
+
+def test_swap_accepts_a_max_the_athlete_stated(
+    client: Client, fake_anthropic: FakeAnthropic
+) -> None:
+    c, _ = client
+    bid = _new_block(c, fake_anthropic)
+    stated = {**_SWAP_FRI, "scope": "whole_cycle", "new_est_1rm": 325}
+    fake_anthropic.queue(*_tool_turn("swap_lift", stated, "Staged with your 315 pull."))
+    events = _chat(c, bid, "Swap Friday to trap bar. I pulled 315 lb on it last month.")
+    assert any(name == "plan_edit" for name, _ in events)
+    assert "275 lb" in c.get(f"/v1/blocks/{bid}").json()["pending_edit"]["diff"]
+
+
+def test_swap_without_a_new_max_carries_the_old_one_over(
+    client: Client, fake_anthropic: FakeAnthropic
+) -> None:
+    c, _ = client
+    bid = _new_block(c, fake_anthropic)
+    fake_anthropic.queue(*_tool_turn("swap_lift", {**_SWAP_FRI, "scope": "whole_cycle"}, "Staged."))
+    events = _chat(c, bid, "Swap my deadlift day to trap bar deadlift for the whole plan.")
+    assert any(name == "plan_edit" for name, _ in events)

@@ -39,12 +39,14 @@ def upsert_profile(
 ) -> AthleteProfile:
     """Create or update the caller's athlete profile (5-question onboarding output)."""
     profile = _get_profile(db, user)
-    fields = payload.model_dump()
     if profile is None:
-        profile = AthleteProfile(user_id=user.id, **fields)
+        profile = AthleteProfile(user_id=user.id, **payload.model_dump())
         db.add(profile)
     else:
-        for key, value in fields.items():
+        # Only what the client sent. A client that does not know a field (the iOS app
+        # has no injuries screen) must not reset it — an erased injury means the coach
+        # may programme the movement it was keeping out.
+        for key, value in payload.model_dump(exclude_unset=True).items():
             setattr(profile, key, value)
     db.flush()
     return profile

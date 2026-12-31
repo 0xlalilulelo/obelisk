@@ -10,6 +10,8 @@ tests override with a fake — so route tests assert the contract without a live
 
 from __future__ import annotations
 
+import hmac
+import os
 from functools import lru_cache
 from typing import Any
 
@@ -63,13 +65,29 @@ def get_verifier() -> ClerkVerifier:
     return ClerkVerifier(settings.clerk_issuer, settings.clerk_audience)
 
 
+# Set by the hosting platform on every deployment.
+_HOSTED_MARKERS = ("RAILWAY_ENVIRONMENT_NAME", "RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID")
+
+
+def dev_auth_enabled(settings: Settings) -> bool:
+    """The bypass must never be reachable on the hosted service by accident.
+
+    ``environment`` defaults to "development", so a host that forgot to set it would
+    otherwise accept the dev token. On a hosted platform the bypass is therefore off
+    unless ENVIRONMENT was set to "development" on purpose."""
+    if not settings.dev_auth_token or settings.environment != "development":
+        return False
+    hosted = any(os.environ.get(marker) for marker in _HOSTED_MARKERS)
+    return not hosted or "environment" in settings.model_fields_set
+
+
 def _dev_claims_or_none(token: str) -> dict[str, Any] | None:
     """Synthetic claims for the dev-auth escape hatch. Active only when
-    ``dev_auth_token`` is configured and we're not in production."""
+    ``dev_auth_token`` is configured and this is a development machine."""
     settings = get_settings()
-    if not settings.dev_auth_token or settings.environment == "production":
+    if not dev_auth_enabled(settings):
         return None
-    if token != settings.dev_auth_token:
+    if not hmac.compare_digest(token.encode(), settings.dev_auth_token.encode()):
         return None
     return {"sub": settings.dev_auth_sub, "email": f"{settings.dev_auth_sub}@obelisk.test"}
 

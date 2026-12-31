@@ -7,6 +7,8 @@ the new messages (with per-turn cost), the updated ``plan_json``, and any staged
 
 from __future__ import annotations
 
+import logging
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -21,7 +23,9 @@ from obelisk_api.agent.system_prompt import build_system_prompt
 from obelisk_api.config import get_settings
 from obelisk_api.db import models as orm
 from obelisk_api.domain.models import Athlete, CyclePlan, EstimatedOneRepMax
-from obelisk_api.services import plan_edits
+from obelisk_api.services import plan_edits, usage
+
+logger = logging.getLogger(__name__)
 
 _NEW_BLOCK_PROMPT = (
     "Create my training cycle. Goal: {goal}\n\n"
@@ -90,6 +94,10 @@ def _prior_messages(conv: orm.Conversation) -> list[dict[str, Any]]:
     return [{"role": m.role, "content": m.content} for m in ordered]
 
 
+def _as_utc(stamp: datetime) -> datetime:
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
 def _persist_messages(
     db: Session,
     conv: orm.Conversation,
@@ -101,7 +109,10 @@ def _persist_messages(
     latency_ms: int,
 ) -> Any:
     """Persist a turn's messages in order; attach cost to the final assistant row."""
-    base = datetime.now(UTC)
+    # Strictly after everything already saved: a coarse clock (Windows ticks ~15 ms)
+    # must never interleave two turns' messages.
+    earlier = [_as_utc(m.created_at) for m in conv.messages if m.created_at is not None]
+    base = max([datetime.now(UTC), *(stamp + timedelta(microseconds=1) for stamp in earlier)])
     last_assistant_idx = max(
         (i for i, m in enumerate(new_messages) if m.get("role") == "assistant"),
         default=len(new_messages) - 1,
@@ -137,13 +148,82 @@ def _tool_names(new_messages: list[dict[str, Any]]) -> list[str]:
     return names
 
 
+class TurnFailedError(Exception):
+    """A turn failed — possibly after paid model calls. ``spend`` is what it cost, so
+    the caller can still charge it to the athlete's limits after rolling back."""
+
+    def __init__(self, spend: usage.Spend) -> None:
+        super().__init__("coach turn failed")
+        self.spend = spend
+
+
+def _spend(coach: BlockCoach, kind: str, model: str) -> usage.Spend:
+    return usage.Spend(
+        kind=kind,
+        model=model,
+        tokens_in=coach.tracker.total_input_tokens,
+        tokens_out=coach.tracker.total_output_tokens,
+        cost_usd=coach.tracker.total_usd,
+    )
+
+
 def run_turn(
     db: Session,
     db_block: orm.Block,
     user_text: str,
     client: Anthropic,
+    kind: str = "chat",
+    reservation_id: uuid.UUID | None = None,
 ) -> TurnResult:
-    """Run one agent turn against a Block, persisting messages + plan + staged edits."""
+    """Run one agent turn against a Block, persisting messages + plan + staged edits.
+
+    Raises ``TurnFailedError`` carrying what the turn spent (nothing, if it failed
+    before the coach was set up). A successful turn goes into the usage ledger here: it settles
+    ``reservation_id`` when the caller set budget aside, else it is simply recorded."""
+    settings = get_settings()
+    started = _Started()
+    try:
+        result = _run_turn(db, db_block, user_text, client, reservation_id, kind, started)
+    except Exception as exc:
+        # Before the coach exists nothing has been paid for; after, charge what it used.
+        spent = (
+            _spend(started.coach, kind, settings.obelisk_model)
+            if started.coach is not None
+            else usage.Spend(kind, settings.obelisk_model, 0, 0, 0.0)
+        )
+        raise TurnFailedError(spent) from exc
+    # Sizes and costs only — never what was said.
+    logger.info(
+        "coach turn kind=%s user=%s block=%s cost_usd=%.4f tokens_in=%d tokens_out=%d "
+        "latency_ms=%d tools=%s",
+        kind,
+        db_block.athlete.user_id,
+        db_block.id,
+        result.cost_usd,
+        result.tokens_in,
+        result.tokens_out,
+        result.latency_ms,
+        ",".join(result.tool_names) or "-",
+    )
+    return result
+
+
+@dataclass
+class _Started:
+    """Lets ``run_turn`` see the coach (and so the spend) of a turn that then failed."""
+
+    coach: BlockCoach | None = None
+
+
+def _run_turn(
+    db: Session,
+    db_block: orm.Block,
+    user_text: str,
+    client: Anthropic,
+    reservation_id: uuid.UUID | None,
+    kind: str,
+    started: _Started,
+) -> TurnResult:
     settings = get_settings()
     athlete = profile_to_athlete(db_block.athlete)
     conv = _ensure_conversation(db, db_block)
@@ -164,7 +244,7 @@ def run_turn(
     previous_edit = plan_edits.current_edit(db, db_block)
     plan_edits.restore_pending(agent_block, previous_edit)
 
-    coach = BlockCoach(
+    coach = started.coach = BlockCoach(
         block=agent_block,
         client=client,
         system_prompt=build_system_prompt(athlete),
@@ -173,7 +253,26 @@ def run_turn(
         context_note=plan_edits.state_note(agent_block),
         ceiling_hint=_CEILING_HINT,
     )
+    result = _complete_turn(db, db_block, conv, coach, current_plan, previous_edit, user_text)
+    spend = _spend(coach, kind, settings.obelisk_model)
+    if reservation_id is not None:
+        usage.settle(db, reservation_id, spend)
+    else:
+        usage.record(db, db_block.athlete.user_id, spend)
+    return result
 
+
+def _complete_turn(
+    db: Session,
+    db_block: orm.Block,
+    conv: orm.Conversation,
+    coach: BlockCoach,
+    current_plan: CyclePlan | None,
+    previous_edit: orm.PlanEdit | None,
+    user_text: str,
+) -> TurnResult:
+    """Talk to the model, then save what the turn produced."""
+    agent_block = coach.block
     prior_len = len(agent_block.messages)
     final_text = coach.send(user_text)
     new_messages = agent_block.messages[prior_len:]
@@ -202,9 +301,6 @@ def run_turn(
     # Carry the approval gate across turns: resolve what the agent committed or
     # discarded, and record anything newly staged as an event-sourced PlanEdit row.
     new_edit = plan_edits.reconcile(db, db_block.id, previous_edit, agent_block)
-    staged_edit_id = new_edit.id if new_edit is not None else None
-    diff_text = new_edit.payload["diff"] if new_edit is not None else None
-
     return TurnResult(
         final_text=final_text,
         tokens_in=tokens_in,
@@ -213,8 +309,8 @@ def run_turn(
         latency_ms=latency_ms,
         tool_names=_tool_names(new_messages),
         assistant_message_id=assistant_id,
-        staged_edit_id=staged_edit_id,
-        diff_text=diff_text,
+        staged_edit_id=new_edit.id if new_edit is not None else None,
+        diff_text=new_edit.payload["diff"] if new_edit is not None else None,
     )
 
 
@@ -225,6 +321,7 @@ def create_block(
     goal: str,
     client: Anthropic,
     program_model: str | None = None,
+    reservation_id: uuid.UUID | None = None,
 ) -> orm.Block:
     """Create a Block and run the planner turn so plan_json is populated."""
     db_block = orm.Block(
@@ -239,7 +336,14 @@ def create_block(
     db.flush()
     db_block.athlete = profile
 
-    run_turn(db, db_block, _NEW_BLOCK_PROMPT.format(goal=goal), client)
+    run_turn(
+        db,
+        db_block,
+        _NEW_BLOCK_PROMPT.format(goal=goal),
+        client,
+        kind="block_creation",
+        reservation_id=reservation_id,
+    )
 
     # Derive end_date from the drafted plan's length (waves × 4 weeks).
     if db_block.plan_json:

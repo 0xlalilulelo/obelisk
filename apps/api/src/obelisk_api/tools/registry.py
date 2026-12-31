@@ -12,6 +12,7 @@ Two groups of tools:
 from __future__ import annotations
 
 import json
+import re
 from typing import cast, get_args
 
 from pydantic import ValidationError
@@ -219,8 +220,10 @@ def tool_specs() -> list[ToolSpec]:
             "description": "Stage a swap of the main lift on a given day (e.g. deadlift → trap "
             "bar deadlift). Returns a what-was/what-will-be diff; does NOT commit. ``scope`` is "
             "'whole_cycle' or 'wave_1'/'wave_2'/'wave_3' (use wave_1 for 'the first 4 weeks'). "
-            "If the new lift's est 1RM differs, pass new_est_1rm; otherwise the existing training "
-            "max carries over. Show the diff and get approval before commit.",
+            "Omit new_est_1rm unless the athlete has told you, in this conversation, what they "
+            "have lifted on the new movement: without it the current training max carries over, "
+            "which is the safe default. NEVER estimate or assume a max for them — ask instead. "
+            "Show the diff and get approval before commit.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -551,6 +554,43 @@ _LIFT_FAMILY: dict[str, MovementPattern] = {
 }
 
 
+# Numbers that are not a weight on the bar: durations, distances, heart rates,
+# percentages — alone or as a range ("135-150 bpm", "100 percent", "60 minutes").
+_NOT_A_LOAD = re.compile(
+    r"\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*"
+    r"(?:%|percent|min(?:ute)?s?\b|sec(?:ond)?s?\b|hours?\b|hrs?\b|bpm\b|mi\b|miles?\b|"
+    r"km\b|k\b|m\b|meters?\b|weeks?\b|days?\b|years?\b|yo\b|cm\b)",
+    re.IGNORECASE,
+)
+# A weight an athlete might state for a barbell lift: "315", "my max is 315.", "142.5 kg".
+_LOAD = re.compile(r"(?<![\d.])(\d{2,3})(?:\.\d+)?(?!\d)")
+_PLAUSIBLE_LOAD = range(45, 1000)
+
+
+def _mentions_a_load(text: str) -> bool:
+    remaining = _NOT_A_LOAD.sub(" ", text)
+    return any(int(match) in _PLAUSIBLE_LOAD for match in _LOAD.findall(remaining))
+
+
+def _athlete_gave_a_load(block: Block, lift_key: str) -> bool:
+    """True when a max for ``lift_key`` can have come from the athlete: it is on their
+    profile, or they typed a plausible load in this conversation. The model has been
+    seen to invent one; this is the check that does not rely on it behaving. It is a
+    coarse filter, not proof — the approval diff still shows the number."""
+    tested = block.athlete.estimated_1rm
+    if tested is not None and getattr(tested, lift_key, None):
+        return True
+    # The first message is the server's own "create my plan" prompt, which quotes the
+    # athlete's goal; a goal ("deadlift 500") is not a tested number.
+    for message in block.messages[1:]:
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, str):
+            continue  # tool results are lists; only typed messages count
+        if _mentions_a_load(content):
+            return True
+    return False
+
+
 def _swap_lift(block: Block, args: dict[str, object]) -> str:
     if block.current_plan is None:
         return "No current plan. Call draft_cycle_plan first."
@@ -566,6 +606,13 @@ def _swap_lift(block: Block, args: dict[str, object]) -> str:
         )
     new_label = str(args["new_display_name"])
     new_est_1rm = args.get("new_est_1rm")
+    if new_est_1rm is not None and not _athlete_gave_a_load(block, new_lift_key):
+        return (
+            "new_est_1rm was refused: the athlete has not given a tested number for "
+            f"{new_label} in this conversation, and a max must never be assumed. Either call "
+            "swap_lift again WITHOUT new_est_1rm (the current training max carries over), or "
+            "ask the athlete what they have lifted on it. Nothing was staged."
+        )
 
     updated = _edit_base(block)
     target_waves = _SCOPE_TO_WAVES[scope]

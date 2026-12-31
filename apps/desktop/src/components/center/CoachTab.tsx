@@ -27,6 +27,9 @@ function isVisible(m: ChatMessage): boolean {
   return extractText(m.content).length > 0;
 }
 
+// The server refuses anything longer (apps/api domain/schemas.py MAX_CHAT_CHARS).
+const MAX_MESSAGE_CHARS = 4000;
+
 export function CoachTab({ blockId }: { blockId: string }) {
   const { data: page, error: historyError, refetch: refetchHistory } = useMessages(blockId);
   // The turn in progress lives outside this component, keyed by Block: it carries on
@@ -109,6 +112,7 @@ export function CoachTab({ blockId }: { blockId: string }) {
               }
             }}
             rows={1}
+            maxLength={MAX_MESSAGE_CHARS}
             aria-label="Message the coach"
             placeholder="Ask a question, request a change, or reply to the coach…"
             className="max-h-32 flex-1 resize-none bg-transparent px-2 py-1.5 text-body-base focus:outline-none"

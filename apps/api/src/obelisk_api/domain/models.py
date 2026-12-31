@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # Canonical lift keys used across tools, plan, and renderer.
 LiftKey = Literal[
@@ -45,7 +45,15 @@ MovementPattern = Literal[
 ]
 
 
-class EstimatedOneRepMax(BaseModel):
+class _Model(BaseModel):
+    """Base for the coach's domain models. A validation error names the field and the
+    rule it broke but never quotes the value — these models hold an athlete's profile,
+    and their errors end up in server logs."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+
+class EstimatedOneRepMax(_Model):
     """Estimated 1RMs per lift, in pounds. All optional — not every athlete has
     tested every lift (a marathoner may skip front squat / power clean; a novice
     has none at all)."""
@@ -58,7 +66,7 @@ class EstimatedOneRepMax(BaseModel):
     power_clean: int | None = None
 
 
-class Athlete(BaseModel):
+class Athlete(_Model):
     """Athlete baseline, parsed from the structured baseline JSON.
 
     Only identity + a couple of vitals are required. Everything modality-specific
@@ -97,7 +105,7 @@ class Athlete(BaseModel):
     injuries: list[str] = Field(default_factory=list)
 
 
-class WorkSet(BaseModel):
+class WorkSet(_Model):
     """A single prescribed set as a percentage of the lift's training max."""
 
     pct: float = Field(ge=0.0, le=1.5, description="Fraction of training max (0-1.5).")
@@ -105,7 +113,7 @@ class WorkSet(BaseModel):
     amrap: bool = Field(default=False, description="Top set is AMRAP (leave 1-2 RIR).")
 
 
-class WeekScheme(BaseModel):
+class WeekScheme(_Model):
     """One week of a 4-week wave: a label plus the main-lift set percentages."""
 
     label: str
@@ -113,7 +121,7 @@ class WeekScheme(BaseModel):
     main_sets: list[WorkSet]
 
 
-class TrainingBlock(BaseModel):
+class TrainingBlock(_Model):
     """One exercise block within a training day.
 
     - ``main``: barbell main lift; sets come from the wave's weekly scheme.
@@ -132,7 +140,7 @@ class TrainingBlock(BaseModel):
     )
 
 
-class TrainingDay(BaseModel):
+class TrainingDay(_Model):
     """A single day in the weekly template."""
 
     day: str
@@ -140,7 +148,7 @@ class TrainingDay(BaseModel):
     blocks: list[TrainingBlock]
 
 
-class TrainingMaxRow(BaseModel):
+class TrainingMaxRow(_Model):
     """A row of the Overview training-max table."""
 
     lift_key: LiftKey
@@ -153,7 +161,7 @@ class TrainingMaxRow(BaseModel):
     notes: str
 
 
-class Wave(BaseModel):
+class Wave(_Model):
     """A 4-week mesocycle. For strength plans ``training_maxes`` maps lift_key ->
     TM; for endurance/novice plans it is empty and ``phase`` / ``week_labels``
     carry the structure (Base / Build / Peak / Taper, etc.)."""
@@ -173,13 +181,13 @@ class Wave(BaseModel):
     )
 
 
-class TableRow(BaseModel):
+class TableRow(_Model):
     """Generic labelled row for the aerobic-build and loading-scheme tables."""
 
     cells: list[str]
 
 
-class NutritionProfile(BaseModel):
+class NutritionProfile(_Model):
     """Computed nutrition targets plus narrative guidance lines."""
 
     calories_low: int
@@ -190,7 +198,7 @@ class NutritionProfile(BaseModel):
     notes: list[str]
 
 
-class CyclePlan(BaseModel):
+class CyclePlan(_Model):
     """The full cycle plan. This is the durable artifact inside a Block."""
 
     title: str
@@ -231,7 +239,7 @@ class CyclePlan(BaseModel):
         return self.day_template
 
 
-class FieldChange(BaseModel):
+class FieldChange(_Model):
     """A single what-was / what-will-be change for the approval diff."""
 
     path: str
@@ -239,7 +247,7 @@ class FieldChange(BaseModel):
     after: str
 
 
-class PlanDiff(BaseModel):
+class PlanDiff(_Model):
     """Structured diff between two plans, shown to the athlete before commit."""
 
     summary: str

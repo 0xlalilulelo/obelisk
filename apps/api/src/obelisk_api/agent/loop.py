@@ -6,6 +6,7 @@ cost accounting are all visible here so the cost model is easy to reason about.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ from obelisk_api.agent.block import Block
 from obelisk_api.agent.cost_tracker import CostTracker
 from obelisk_api.agent.system_prompt import build_system_prompt
 from obelisk_api.tools import registry as coach_tools
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-sonnet-4-6"
 MAX_TOKENS = 8192
@@ -138,7 +141,7 @@ class BlockCoach:
             cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
             latency_s=latency,
         )
-        print(self.tracker.format_last_call())
+        logger.info("%s", self.tracker.format_last_call())
         return response
 
     def _messages_param(self) -> list[MessageParam]:
@@ -159,7 +162,7 @@ class BlockCoach:
             # with many tool round-trips crossed it mid-flight).
             if self._over_ceiling():
                 final_text = self._ceiling_message()
-                print(final_text)
+                logger.warning("coach reply stopped at the per-reply cost ceiling")
                 break
             label = (
                 "block-creation" if "draft" in user_text.lower() and i == 0 else f"turn-step-{i}"
@@ -184,7 +187,8 @@ class BlockCoach:
             for cb in tool_uses:
                 tool_input = cb.input if isinstance(cb.input, dict) else {}
                 result = coach_tools.dispatch(self.block, cb.name, tool_input)
-                print(f"  [tool] {cb.name} -> {result.splitlines()[0][:100]}")
+                # Name only: tool results can hold the athlete's plan and profile.
+                logger.info("tool %s", cb.name)
                 tool_results.append(
                     {"type": "tool_result", "tool_use_id": cb.id, "content": result}
                 )

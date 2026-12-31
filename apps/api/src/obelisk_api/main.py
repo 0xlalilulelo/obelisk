@@ -12,6 +12,11 @@ from slowapi.middleware import SlowAPIMiddleware
 from starlette.requests import Request
 
 from obelisk_api.config import get_settings
+from obelisk_api.observability import (
+    BodyLimitMiddleware,
+    RequestLogMiddleware,
+    configure_logging,
+)
 from obelisk_api.ratelimit import limiter
 from obelisk_api.routes import (
     athlete,
@@ -44,6 +49,7 @@ def _ensure_utf8_streams() -> None:
 def create_app() -> FastAPI:
     _ensure_utf8_streams()
     settings = get_settings()
+    configure_logging(settings.log_level)
 
     if settings.sentry_dsn:
         import sentry_sdk
@@ -52,6 +58,11 @@ def create_app() -> FastAPI:
             dsn=settings.sentry_dsn,
             environment=settings.environment,
             traces_sample_rate=0.1,
+            # Error reports must not carry request bodies, headers or user details.
+            send_default_pii=False,
+            # Stack-frame variables hold chat text and the athlete's profile.
+            include_local_variables=False,
+            max_request_body_size="never",
         )
 
     app = FastAPI(
@@ -66,6 +77,8 @@ def create_app() -> FastAPI:
     app.add_exception_handler(RateLimitExceeded, _rate_limit_handler)
     app.add_middleware(SlowAPIMiddleware)
 
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(RequestLogMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

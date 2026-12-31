@@ -6,19 +6,72 @@ HTTP contract; the OpenAPI spec generated from them feeds packages/api-client.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 # --- Athlete profile -------------------------------------------------------
+# Everything an athlete sends is stored, and most of it is sent to the model again on
+# every later turn — so every field has a ceiling. Generous for real use, small enough
+# that one request cannot run up a bill.
+MAX_CHAT_CHARS = 4000
+MAX_GOAL_CHARS = 1000
+_MAX_NAME_CHARS = 120
+_MAX_LABEL_CHARS = 60
+_MAX_FREEFORM_JSON_CHARS = 2000
+
+_ShortText = Annotated[str, StringConstraints(max_length=_MAX_LABEL_CHARS)]
+# The New Block form saves the whole goal as one entry, so an entry is as long as a goal.
+_GoalText = Annotated[str, StringConstraints(max_length=MAX_GOAL_CHARS)]
+_Load = Annotated[int, Field(ge=0, le=2000)]
+MAX_INJURIES = 20
+
+
+def _small(value: Any) -> Any:
+    """Free-form profile data (rep maxes, injuries) must stay small."""
+    if (
+        value is not None
+        and len(json.dumps(value, default=str, ensure_ascii=False)) > _MAX_FREEFORM_JSON_CHARS
+    ):
+        raise ValueError(f"too large (limit {_MAX_FREEFORM_JSON_CHARS} characters)")
+    return value
+
+
+_SmallJson = Annotated[dict[str, Any], AfterValidator(_small)]
+
+
 class AthleteProfileIn(BaseModel):
     """5-question onboarding output + the persistent profile fields (PRD §5)."""
 
-    name: str
+    name: str = Field(max_length=_MAX_NAME_CHARS)
     age: int = Field(ge=1, le=119)
+    sex: _ShortText | None = None
+    bodyweight_lb: float | None = Field(default=None, gt=0, le=1500)
+    height_in: float | None = Field(default=None, gt=0, le=120)
+    resting_hr_bpm: int | None = Field(default=None, ge=20, le=250)
+    estimated_1rm: dict[_ShortText, _Load] = Field(default_factory=dict, max_length=12)
+    rep_max_known: _SmallJson | None = None
+    maf_data: _SmallJson | None = None
+    # The iOS app splits a goal on commas, so allow plenty of short entries.
+    primary_goals: list[_GoalText] = Field(default_factory=list, max_length=30)
+    equipment: _ShortText = "full_gym"
+    days_per_week: int = Field(default=3, ge=1, le=7)
+    injuries: list[_SmallJson] = Field(default_factory=list, max_length=MAX_INJURIES)
+    primary_modality: _ShortText = "hybrid"
+
+
+class AthleteProfileOut(BaseModel):
+    """What is stored, as it is. Deliberately NOT a subclass of the input model: the
+    size limits apply to what comes in, and a profile saved before a limit existed must
+    still load."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    age: int
     sex: str | None = None
     bodyweight_lb: float | None = None
     height_in: float | None = None
@@ -28,14 +81,9 @@ class AthleteProfileIn(BaseModel):
     maf_data: dict[str, Any] | None = None
     primary_goals: list[str] = Field(default_factory=list)
     equipment: str = "full_gym"
-    days_per_week: int = Field(default=3, ge=1, le=7)
+    days_per_week: int = 3
     injuries: list[dict[str, Any]] = Field(default_factory=list)
     primary_modality: str = "hybrid"
-
-
-class AthleteProfileOut(AthleteProfileIn):
-    model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     user_id: uuid.UUID
     created_at: datetime
@@ -47,9 +95,9 @@ class BlockCreateIn(BaseModel):
     """New-Block modal payload. The planner picks the program model from the
     athlete profile unless one is forced here."""
 
-    name: str
-    goal: str
-    program_model: str | None = None
+    name: str = Field(min_length=1, max_length=_MAX_NAME_CHARS)
+    goal: str = Field(max_length=MAX_GOAL_CHARS)
+    program_model: _ShortText | None = None
 
 
 class PendingEditOut(BaseModel):
@@ -100,7 +148,7 @@ class PlanOut(BaseModel):
 
 # --- Chat / messages -------------------------------------------------------
 class ChatIn(BaseModel):
-    message: str = Field(min_length=1)
+    message: str = Field(min_length=1, max_length=MAX_CHAT_CHARS)
 
 
 class MessageOut(BaseModel):
@@ -148,8 +196,8 @@ class SetLogIn(BaseModel):
     client_id: uuid.UUID
     block_id: uuid.UUID | None = None
     session_date: date
-    exercise: str = Field(min_length=1)
-    lift_key: str | None = None
+    exercise: str = Field(min_length=1, max_length=_MAX_NAME_CHARS)
+    lift_key: _ShortText | None = None
     set_index: int = Field(ge=1, le=50)
     weight_lb: float = Field(ge=0, le=2000)
     reps: int = Field(ge=0, le=100)
@@ -253,14 +301,14 @@ class WearableSampleIn(BaseModel):
     """One sample from HealthKit. ``sample_uuid`` is the HKObject UUID; the backend
     dedups on (athlete, source, sample_uuid) so a re-synced window is idempotent."""
 
-    sample_uuid: str = Field(min_length=1)
-    source: str = "healthkit"
-    sample_type: str  # bodyweight|sleep|hr|rhr|hrv|workout
+    sample_uuid: str = Field(min_length=1, max_length=_MAX_NAME_CHARS)
+    source: _ShortText = "healthkit"
+    sample_type: _ShortText  # bodyweight|sleep|hr|rhr|hrv|workout
     occurred_at: datetime
     duration_sec: int | None = None
     value: float | None = None
-    unit: str | None = None
-    raw: dict[str, Any] = Field(default_factory=dict)
+    unit: _ShortText | None = None
+    raw: _SmallJson = Field(default_factory=dict)
 
 
 class WearableBatchIn(BaseModel):
@@ -319,7 +367,7 @@ class NotificationPrefsIn(BaseModel):
     event_notifications_enabled: bool | None = None
     quiet_hours_start: str | None = Field(default=None, pattern=_HHMM)
     quiet_hours_end: str | None = Field(default=None, pattern=_HHMM)
-    timezone: str | None = None
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class NotificationPrefsOut(BaseModel):
@@ -345,7 +393,7 @@ class SubscriptionOut(BaseModel):
 
 
 class AppleVerifyIn(BaseModel):
-    signed_transaction: str = Field(min_length=1)
+    signed_transaction: str = Field(min_length=1, max_length=20_000)
 
 
 class StripeCheckoutIn(BaseModel):

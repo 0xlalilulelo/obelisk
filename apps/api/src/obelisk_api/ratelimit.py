@@ -25,4 +25,6 @@ def user_key(request: Request) -> str:
     return get_remote_address(request)
 
 
-limiter = Limiter(key_func=user_key, default_limits=[])
+# One bucket per endpoint and user. The default ("url") keys on the request path, so
+# the same Block id spelled differently — or simply another Block — got a fresh bucket.
+limiter = Limiter(key_func=user_key, default_limits=[], key_style="endpoint")

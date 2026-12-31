@@ -157,7 +157,11 @@ describe('describeError', () => {
   it.each([
     [new TypeError('Failed to fetch'), /reach the server/],
     [new ApiError(401, 'Unauthorized'), /session has expired/],
-    [new ApiError(429, 'Rate limit exceeded'), /Wait a minute/],
+    [new ApiError(429, 'Rate limit exceeded: 20 per 1 minute'), /Wait a minute/],
+    [
+      new ApiError(429, "You've reached today's coaching limit. It resets at midnight UTC."),
+      /today's coaching limit/,
+    ],
     [new ApiError(500, 'Internal Server Error'), /server had a problem/],
     [new ApiError(422, 'Profile needs a bodyweight before the coach can plan.'), /bodyweight/],
     [new StreamInterruptedError(), /connection dropped/],

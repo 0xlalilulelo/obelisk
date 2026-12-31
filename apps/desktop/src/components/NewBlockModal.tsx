@@ -40,6 +40,9 @@ const LIFTS: { key: string; label: string }[] = [
 
 const STEPS = 6;
 
+// The server accepts at most this many (apps/api domain/schemas.py MAX_INJURIES).
+const MAX_INJURIES = 20;
+
 export function NewBlockModal() {
   const open = useAppStore((s) => s.newBlockOpen);
   const setOpen = useAppStore((s) => s.setNewBlockOpen);
@@ -136,6 +139,7 @@ export function NewBlockModal() {
           .split('\n')
           .map((line) => line.trim())
           .filter(Boolean)
+          .slice(0, MAX_INJURIES)
           .map((description) => ({ description })),
         primary_modality: modality,
       });
@@ -205,6 +209,7 @@ export function NewBlockModal() {
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                maxLength={120}
                 className="input"
                 placeholder="Crucible-25"
               />
@@ -217,6 +222,7 @@ export function NewBlockModal() {
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
                 rows={4}
+                maxLength={1000}
                 className="input resize-none"
                 placeholder="12-week aerobic base + submaximal strength; bench priority"
               />
@@ -281,6 +287,7 @@ export function NewBlockModal() {
                   value={injuriesText}
                   onChange={(e) => setInjuries(e.target.value)}
                   rows={2}
+                  maxLength={1500}
                   className="input mt-1 resize-none"
                   placeholder="e.g. left knee — meniscus repair 2024"
                 />
