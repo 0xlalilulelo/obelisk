@@ -41,3 +41,26 @@ duration only "works" when it happens to match the chosen template's fixed lengt
 
 **Why deferred.** Touches the validated numeric core (the 271/276 byte-identical
 reproduction); wants careful, separately-tested work rather than a Phase-1 bolt-on.
+
+---
+
+## BL-002 — Gaps left after "plans fit the athlete" (2026-12-29)
+
+**Severity:** Medium · **Status:** Open
+
+The builders now follow the athlete's days/week, equipment tier, injuries, tested lifts
+and running mileage (`services/plan_*.py`, `tests/test_plan_fit.py`). Still open:
+
+- **Units.** Loads and distances are lb / miles only; no kg / km option.
+- **Experienced lifter without a barbell.** `hybrid_531` refuses without a barbell and
+  `linear_novice` is too easy; there is no intermediate dumbbell / bodyweight model. The
+  agent is told to say so rather than force a model.
+- **Edits after drafting are not re-checked against injuries.** `override_week`,
+  `set_day_across_weeks` and `swap_lift` write whatever the agent passes; movement
+  restrictions are only enforced by `draft_cycle_plan`. Done looks like: persist the
+  restriction list on the plan and re-apply it when a change is staged.
+- **Negated goals.** Goal matching is keyword-based ("no running please" still reads as
+  an endurance goal). Low impact; the agent can correct it in chat.
+- **No live agent eval of the new arguments.** The builders are tested deterministically;
+  whether the model passes `days_per_week`, `restrictions`, `current_weekly_mileage` etc.
+  correctly has not been measured against the real API.

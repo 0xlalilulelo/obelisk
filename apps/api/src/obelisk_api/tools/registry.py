@@ -15,12 +15,26 @@ import json
 from typing import cast
 
 from obelisk_api.agent.block import Block
-from obelisk_api.domain.models import CyclePlan, DayType, TemplateName, TrainingBlock, TrainingDay
+from obelisk_api.domain.models import (
+    CyclePlan,
+    DayType,
+    MovementPattern,
+    TemplateName,
+    TrainingBlock,
+    TrainingDay,
+)
 from obelisk_api.services.diff import compute_plan_diff, format_diff
+from obelisk_api.services.plan_common import Restriction
+from obelisk_api.services.plan_hybrid import LongAerobic
 from obelisk_api.services.planbuilder import (
+    RESTRICTIONS,
     build_default_plan,
     build_endurance_block_plan,
     build_linear_novice_plan,
+    infer_restrictions,
+    merge_restrictions,
+    normalize_equipment,
+    validate_restrictions,
 )
 from obelisk_api.services.render import render_plan
 from obelisk_api.tools import deterministic as tools
@@ -118,15 +132,17 @@ def tool_specs() -> list[ToolSpec]:
             "description": (
                 "Build and render the initial cycle from the athlete baseline, then explain it. "
                 "FIRST choose the right program_model for THIS athlete — do not default:\n"
-                "• 'hybrid_531' — concurrent strength + conditioning, 5/3/1 BBB, 12 wk. For "
-                "athletes with KNOWN barbell 1RMs pursuing strength alongside endurance/climbing.\n"
+                "• 'hybrid_531' — concurrent strength + conditioning, 5/3/1 BBB, 12 wk, 2-6 "
+                "days/wk. Needs a barbell and TESTED squat, bench and deadlift 1RMs.\n"
                 "• 'linear_novice' — Practical-Programming novice tier: linear per-session strength "
-                "(no TMs/%s), couch-to-5K run/walk build, ruck progression, 16 wk. For beginners "
-                "with NO tested 1RMs. Never fabricate 1RMs for these athletes.\n"
+                "(no TMs/%s) plus an easy aerobic build, 16 wk, 2-5 days/wk. Adapts to any "
+                "equipment. For beginners with NO tested 1RMs — never fabricate 1RMs.\n"
                 "• 'marathon_block' — Pfitzinger-style base/build/peak/taper, polarized 80/20, "
-                "strength demoted to Easy Strength maintenance, 16 wk. For endurance-priority "
-                "runners. Pass current_weekly_mileage-derived peak_mileage + long_run_peak_mi.\n"
-                "priority_lifts (hybrid only) emphasizes a lift (e.g. ['bench_press'])."
+                "strength demoted to maintenance, 16 wk, 3-6 run days. Needs the athlete's "
+                "current weekly mileage (>=15); volumes scale from it.\n"
+                "The builder reads days/week, equipment, tested lifts and mileage from the "
+                "profile. Pass `restrictions` for every injury. The result lists what was "
+                "applied and anything you must still resolve by hand."
             ),
             "input_schema": {
                 "type": "object",
@@ -145,7 +161,40 @@ def tool_specs() -> list[ToolSpec]:
                     },
                     "deficit": {
                         "type": "boolean",
-                        "description": "linear_novice: modest cut for fat loss",
+                        "description": "linear_novice: modest calorie deficit. Only for an "
+                        "explicit, safe fat-loss goal. Default false.",
+                    },
+                    "days_per_week": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 7,
+                        "description": "Training days. Omit to use the athlete's profile.",
+                    },
+                    "restrictions": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(RESTRICTIONS)},
+                        "description": "Movement patterns to keep out of the plan because of "
+                        "an injury. Blocks loading them are swapped for pain-free substitutes. "
+                        "Added to whatever the profile's injuries already imply; you cannot "
+                        "remove a restriction here.",
+                    },
+                    "include_hangboard": {
+                        "type": "boolean",
+                        "description": "hybrid_531: finger-strength module. Climbers only.",
+                    },
+                    "long_aerobic": {
+                        "type": "string",
+                        "enum": ["ruck", "easy"],
+                        "description": "hybrid_531: loaded pack hike, or easy run/hike/bike.",
+                    },
+                    "current_weekly_mileage": {
+                        "type": "number",
+                        "description": "marathon_block: miles/week the athlete runs NOW, as "
+                        "they told you. Required if the profile has none. Never guess it.",
+                    },
+                    "goal_time": {
+                        "type": "string",
+                        "description": "marathon_block: the athlete's own stated goal time.",
                     },
                 },
                 "required": ["program_model", "title", "goals"],
@@ -316,21 +365,61 @@ def _draft(block: Block, args: dict[str, object]) -> str:
     goals = _to_str_list(args.get("goals", []))
     program_model = str(args.get("program_model", "hybrid_531"))
 
+    days = _to_int(args["days_per_week"]) if args.get("days_per_week") is not None else None
+    inferred, unhandled = infer_restrictions(block.athlete.injuries)
+    # Restrictions only ever add up: the coach can add to what the profile's injuries
+    # imply, but cannot switch an injury off.
+    requested = (
+        validate_restrictions(_to_str_list(args["restrictions"]))
+        if args.get("restrictions") is not None
+        else []
+    )
+    restrictions = merge_restrictions(inferred, requested)
+
     if program_model == "linear_novice":
-        deficit = bool(args.get("deficit", True))
-        plan = build_linear_novice_plan(block.athlete, title, goals, deficit=deficit)
-    elif program_model == "marathon_block":
-        peak = _to_int(args["peak_mileage"]) if args.get("peak_mileage") is not None else 70
-        long_peak = (
-            _to_int(args["long_run_peak_mi"]) if args.get("long_run_peak_mi") is not None else 22
+        plan = build_linear_novice_plan(
+            block.athlete,
+            title,
+            goals,
+            deficit=bool(args.get("deficit", False)),
+            days_per_week=days,
+            restrictions=restrictions,
         )
+    elif program_model == "marathon_block":
         plan = build_endurance_block_plan(
-            block.athlete, title, goals, peak_mileage=peak, long_run_peak_mi=long_peak
+            block.athlete,
+            title,
+            goals,
+            peak_mileage=_opt_int(args.get("peak_mileage")),
+            long_run_peak_mi=_opt_int(args.get("long_run_peak_mi")),
+            days_per_week=days,
+            goal_time=str(args["goal_time"]) if args.get("goal_time") else None,
+            current_weekly_mileage=(
+                float(cast(float, args["current_weekly_mileage"]))
+                if args.get("current_weekly_mileage") is not None
+                else None
+            ),
+            restrictions=restrictions,
         )
     else:
         priorities = _to_str_list(args.get("priority_lifts", []))
         template = cast(TemplateName, str(args.get("template_name", "531_bbb")))
-        plan = build_default_plan(block.athlete, title, goals, priorities, template)
+        long_aerobic = args.get("long_aerobic")
+        plan = build_default_plan(
+            block.athlete,
+            title,
+            goals,
+            priorities,
+            template,
+            days_per_week=days,
+            include_hangboard=(
+                bool(args["include_hangboard"])
+                if args.get("include_hangboard") is not None
+                else None
+            ),
+            long_aerobic=cast(LongAerobic, str(long_aerobic)) if long_aerobic else None,
+            restrictions=restrictions,
+        )
 
     block.current_plan = plan
     block.name = title
@@ -360,8 +449,41 @@ def _draft(block: Block, args: dict[str, object]) -> str:
         f"Training maxes (wave1→wave3): {tm_summary}.\n\n"
         f"Weekly template (describe days/sessions from THIS, not memory):\n"
         + "\n".join(schedule_lines)
+        + "\n\n"
+        + _constraints_report(block, plan, restrictions, unhandled)
         + f"\n\nRendered workbook: {block.xlsx_path}"
     )
+
+
+def _opt_int(value: object) -> int | None:
+    return _to_int(value) if value is not None else None
+
+
+def _constraints_report(
+    block: Block, plan: CyclePlan, restrictions: list[Restriction], unhandled: list[str]
+) -> str:
+    """What the builder applied, and what the coach must still resolve by hand."""
+    athlete = block.athlete
+    training_days = sum(1 for day in plan.day_template if day.session != "Rest")
+    lines = [
+        "Constraints applied:",
+        f"  Training days/week: {training_days} (profile: {athlete.days_per_week})",
+        f"  Equipment tier: {normalize_equipment(athlete.equipment)}",
+        f"  Movement restrictions: {', '.join(restrictions) if restrictions else 'none'}",
+    ]
+    if training_days != athlete.days_per_week:
+        lines.append(
+            "  NOTE: this program model does not support the profile's days/week; tell the "
+            "athlete how many days the plan uses and why."
+        )
+    if unhandled:
+        lines.append(
+            "UNRESOLVED — injuries the builder could not map to a restriction: "
+            + "; ".join(unhandled)
+            + ". You MUST address each one before presenting the plan: edit the affected "
+            "sessions, or tell the athlete to get it assessed first."
+        )
+    return "\n".join(lines)
 
 
 _SCOPE_TO_WAVES = {
@@ -392,6 +514,18 @@ def _stage(block: Block, updated: CyclePlan) -> str:
     return format_diff(diff)
 
 
+# Movement family of each main lift: a swap replaces a lift of the same family.
+_LIFT_FAMILY: dict[str, MovementPattern] = {
+    "back_squat": "squat",
+    "front_squat": "squat",
+    "deadlift": "hinge",
+    "trap_bar_deadlift": "hinge",
+    "power_clean": "hinge",
+    "bench_press": "press",
+    "strict_press": "overhead",
+}
+
+
 def _swap_lift(block: Block, args: dict[str, object]) -> str:
     if block.current_plan is None:
         return "No current plan. Call draft_cycle_plan first."
@@ -413,10 +547,14 @@ def _swap_lift(block: Block, args: dict[str, object]) -> str:
         for day in days:
             if day.day != day_name:
                 continue
-            for block_item in day.blocks:
-                if block_item.kind != "main":
-                    continue
+            mains = [b for b in day.blocks if b.kind == "main"]
+            family = _LIFT_FAMILY.get(new_lift_key)
+            if len(mains) > 1:
+                mains = [b for b in mains if _LIFT_FAMILY.get(b.lift_key or "") == family][:1]
+            for block_item in mains:
                 old_key = block_item.lift_key
+                if family is not None:
+                    block_item.patterns = [family]
                 label_suffix = (
                     block_item.label.split("—")[-1].strip() if "—" in block_item.label else "main"
                 )
@@ -565,5 +703,5 @@ def dispatch(block: Block, name: str, tool_input: dict[str, object]) -> str:
         if name == "show_plan_diff":
             return format_diff(block.last_diff) if block.last_diff else "No diff available yet."
         return f"Unknown tool: {name}"
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
         return f"Tool '{name}' error: {exc}"

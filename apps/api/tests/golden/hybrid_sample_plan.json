@@ -1,0 +1,610 @@
+{
+ "aerobic_build": [
+  {
+   "cells": [
+    "Wk 1-2",
+    "30-40 min",
+    "60 min",
+    "60 min",
+    "MAF Tue+Thu, Sat long"
+   ]
+  },
+  {
+   "cells": [
+    "Wk 3-4",
+    "40-50 min",
+    "75 min",
+    "75 min",
+    "Build slowly"
+   ]
+  },
+  {
+   "cells": [
+    "Wk 5-6",
+    "50 min",
+    "90 min",
+    "90 min",
+    "Re-test MAF end of Wk 6"
+   ]
+  },
+  {
+   "cells": [
+    "Wk 7-8",
+    "50 min",
+    "Intervals: 30/30 × 2×10",
+    "100 min",
+    "Intro 30/30 — after RHR drops"
+   ]
+  },
+  {
+   "cells": [
+    "Wk 9-10",
+    "60 min",
+    "30/30 × 2×15",
+    "110 min",
+    ""
+   ]
+  },
+  {
+   "cells": [
+    "Wk 11",
+    "60 min",
+    "30/30 × 1×20",
+    "120 min",
+    ""
+   ]
+  },
+  {
+   "cells": [
+    "Wk 12 (deload)",
+    "30 min",
+    "30 min",
+    "60 min",
+    "Final week — easy only"
+   ]
+  }
+ ],
+ "aerobic_headers": [
+  "Weeks",
+  "Tue (MAF)",
+  "Thu",
+  "Sat (Long)",
+  "Notes"
+ ],
+ "day_template": [
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "main",
+     "label": "Back Squat — main",
+     "lift_key": "back_squat",
+     "note": null
+    },
+    {
+     "accessory_sets": [
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 8
+      },
+      {
+       "amrap": false,
+       "pct": 0.7,
+       "reps": 8
+      },
+      {
+       "amrap": false,
+       "pct": 0.7,
+       "reps": 8
+      }
+     ],
+     "kind": "accessory",
+     "label": "Strict Press — accessory",
+     "lift_key": "strict_press",
+     "note": null
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Pull-ups",
+     "lift_key": null,
+     "note": "Strict pull-ups, 4 sets x 5 reps with 5-lb belt (or BW if 5 lb impossible)."
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "DB bench press — accessory (bench priority)",
+     "lift_key": null,
+     "note": "4 sets x 8-10 reps, controlled tempo. Extra pressing volume for the priority lift."
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Optional finisher",
+     "lift_key": null,
+     "note": "3 rounds: 10 KB swings 53# + 10 push-ups, no rest. 5 min."
+    }
+   ],
+   "day": "Mon",
+   "session": "Strength A"
+  },
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "MAF run/bike/ruck",
+     "lift_key": null,
+     "note": "See Overview aerobic-build table for duration. Cap at MAF HR."
+    }
+   ],
+   "day": "Tue",
+   "session": "MAF Aerobic"
+  },
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "main",
+     "label": "Bench Press — main",
+     "lift_key": "bench_press",
+     "note": null
+    },
+    {
+     "accessory_sets": [
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 5
+      },
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 5
+      },
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 5
+      }
+     ],
+     "kind": "accessory",
+     "label": "Back Squat — light technique",
+     "lift_key": "back_squat",
+     "note": null
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "DB row",
+     "lift_key": null,
+     "note": "4 sets x 10 each side, heavy. 60s rest."
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Face pulls + band pull-aparts",
+     "lift_key": null,
+     "note": "3 sets x 15 each, supersetted."
+    }
+   ],
+   "day": "Wed",
+   "session": "Strength B"
+  },
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "MAF or 30/30 (see Overview)",
+     "lift_key": null,
+     "note": "Per aerobic-build table."
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Hangboard — Hörst 7-53",
+     "lift_key": null,
+     "note": "3 sets x 6 hangs. 7s on / 53s off. Add weight when last set is clean."
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Antagonist work",
+     "lift_key": null,
+     "note": "Band ext rot 3x12 + scap pull-ups 3x10 + narrow push-ups 3x12 + wrist ext 3x15."
+    }
+   ],
+   "day": "Thu",
+   "session": "Aerobic + Hangboard"
+  },
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "main",
+     "label": "Deadlift — main",
+     "lift_key": "deadlift",
+     "note": null
+    },
+    {
+     "accessory_sets": [
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 5
+      },
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 5
+      },
+      {
+       "amrap": false,
+       "pct": 0.6,
+       "reps": 5
+      }
+     ],
+     "kind": "accessory",
+     "label": "Bench Press — light",
+     "lift_key": "bench_press",
+     "note": null
+    },
+    {
+     "accessory_sets": [
+      {
+       "amrap": false,
+       "pct": 0.65,
+       "reps": 3
+      },
+      {
+       "amrap": false,
+       "pct": 0.65,
+       "reps": 3
+      },
+      {
+       "amrap": false,
+       "pct": 0.65,
+       "reps": 3
+      },
+      {
+       "amrap": false,
+       "pct": 0.65,
+       "reps": 3
+      },
+      {
+       "amrap": false,
+       "pct": 0.65,
+       "reps": 3
+      }
+     ],
+     "kind": "accessory",
+     "label": "Power Clean — speed",
+     "lift_key": "power_clean",
+     "note": null
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Loaded carry",
+     "lift_key": null,
+     "note": "3 sets x 50m farmer carry @ 2×70# DB, fast walk."
+    }
+   ],
+   "day": "Fri",
+   "session": "Strength C"
+  },
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Long pack hike",
+     "lift_key": null,
+     "note": "See aerobic-build table. 25-35# pack. Cap at MAF HR."
+    },
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Hangboard — Hörst 7-53",
+     "lift_key": null,
+     "note": "3 sets x 6 hangs. Same load as Thu (or +5 lb if Thu went clean)."
+    }
+   ],
+   "day": "Sat",
+   "session": "Long Pack + Hangboard"
+  },
+  {
+   "blocks": [
+    {
+     "accessory_sets": null,
+     "kind": "note",
+     "label": "Active recovery optional",
+     "lift_key": null,
+     "note": "20 min walk + 15 min mobility on any tight spots."
+    }
+   ],
+   "day": "Sun",
+   "session": "Rest"
+  }
+ ],
+ "goals": [
+  "1. Bench priority.",
+  "2. Pull-ups.",
+  "3. Finger strength."
+ ],
+ "hangboard_notes": [
+  "Protocol: 20mm edge, half-crimp, 7s hang / 53s rest, 6 hangs per set, 3 sets per session.",
+  "Start load: BW + 5 lb. Add 5 lb total whenever last set is clean.",
+  "Target by Wk 12: BW + 40-50 lb (~125-130% BW load). Re-test in Wk 13.",
+  "ALWAYS warm up fingers fully (10-15 min) before loaded hangs.",
+  "If pain or sharpness in fingers/forearms: STOP. 7-14 days of antagonist work only."
+ ],
+ "loading_scheme": [
+  {
+   "is_deload": false,
+   "label": "5s",
+   "main_sets": [
+    {
+     "amrap": false,
+     "pct": 0.65,
+     "reps": 5
+    },
+    {
+     "amrap": false,
+     "pct": 0.75,
+     "reps": 5
+    },
+    {
+     "amrap": true,
+     "pct": 0.85,
+     "reps": 5
+    }
+   ]
+  },
+  {
+   "is_deload": false,
+   "label": "3s",
+   "main_sets": [
+    {
+     "amrap": false,
+     "pct": 0.7,
+     "reps": 3
+    },
+    {
+     "amrap": false,
+     "pct": 0.8,
+     "reps": 3
+    },
+    {
+     "amrap": true,
+     "pct": 0.9,
+     "reps": 3
+    }
+   ]
+  },
+  {
+   "is_deload": false,
+   "label": "5/3/1",
+   "main_sets": [
+    {
+     "amrap": false,
+     "pct": 0.75,
+     "reps": 5
+    },
+    {
+     "amrap": false,
+     "pct": 0.85,
+     "reps": 3
+    },
+    {
+     "amrap": true,
+     "pct": 0.95,
+     "reps": 1
+    }
+   ]
+  },
+  {
+   "is_deload": true,
+   "label": "Deload",
+   "main_sets": [
+    {
+     "amrap": false,
+     "pct": 0.4,
+     "reps": 5
+    },
+    {
+     "amrap": false,
+     "pct": 0.5,
+     "reps": 5
+    },
+    {
+     "amrap": false,
+     "pct": 0.6,
+     "reps": 5
+    }
+   ]
+  }
+ ],
+ "maf_cap_bpm": 146,
+ "nutrition": {
+  "calories_high": 3500,
+  "calories_low": 3150,
+  "carbs_by_day": {
+   "hard": 350,
+   "light": 175,
+   "moderate": 263,
+   "rest": 88
+  },
+  "fat_floor_g": 70,
+  "notes": [
+   "Calories: BW × 18-20 = 3,150-3,500 cal/day (maintenance, slight surplus on hard days).",
+   "Protein: 1.0 g/lb = 175 g/day, split across 5-6 meals (~30-35 g/meal).",
+   "Carbs (Renaissance scheme): Rest 88 • Light 175 • Moderate 263 • Hard 350 g/day.",
+   "Fat: fills remaining calories. Minimum 0.4 g/lb (70 g).",
+   "Peri-workout: 15% pre / 40% during-and-post / 35% post-post / 10% rest. Near-zero fat around training.",
+   "Saturday long-pack overlay: electrolytes hourly, omega-3 3-6 g/day, sodium phosphate 1 g/3-4 hr if >2 hr.",
+   "Track BW twice/wk (Mon + Thu fasted). Target stable ±2 lb; aerobic goal supersedes mass gain."
+  ],
+  "protein_g": 175
+ },
+ "program_model": "hybrid_531",
+ "subtitle": "12 weeks  •  3 waves × 4 weeks  •  Built from baseline (BW 175, age 34, RHR 59)",
+ "template_name": "531_bbb",
+ "title": "Cycle 1 — Aerobic Base + Submaximal Strength",
+ "training_maxes": [
+  {
+   "display_name": "Back Squat",
+   "est_1rm": 259,
+   "increment": 10,
+   "lift_key": "back_squat",
+   "notes": "Full depth, same style you tested",
+   "tm_wave1": 220,
+   "tm_wave2": 230,
+   "tm_wave3": 240
+  },
+  {
+   "display_name": "Bench Press",
+   "est_1rm": 182,
+   "increment": 5,
+   "lift_key": "bench_press",
+   "notes": "Paused, some arch — priority lift this cycle",
+   "tm_wave1": 155,
+   "tm_wave2": 160,
+   "tm_wave3": 165
+  },
+  {
+   "display_name": "Deadlift",
+   "est_1rm": 336,
+   "increment": 10,
+   "lift_key": "deadlift",
+   "notes": "Conventional, 1 work set only — high stress",
+   "tm_wave1": 285,
+   "tm_wave2": 295,
+   "tm_wave3": 305
+  },
+  {
+   "display_name": "Strict Press",
+   "est_1rm": 123,
+   "increment": 5,
+   "lift_key": "strict_press",
+   "notes": "Standing, no leg drive",
+   "tm_wave1": 105,
+   "tm_wave2": 110,
+   "tm_wave3": 115
+  },
+  {
+   "display_name": "Front Squat",
+   "est_1rm": 248,
+   "increment": 10,
+   "lift_key": "front_squat",
+   "notes": "Used as squat #2 light/technique day",
+   "tm_wave1": 210,
+   "tm_wave2": 220,
+   "tm_wave3": 230
+  },
+  {
+   "display_name": "Power Clean",
+   "est_1rm": 182,
+   "increment": 5,
+   "lift_key": "power_clean",
+   "notes": "Used 1x/wk as speed work (not main lift)",
+   "tm_wave1": 155,
+   "tm_wave2": 160,
+   "tm_wave3": 165
+  }
+ ],
+ "waves": [
+  {
+   "days_override": null,
+   "phase": null,
+   "training_maxes": {
+    "back_squat": 220,
+    "bench_press": 155,
+    "deadlift": 285,
+    "front_squat": 210,
+    "power_clean": 155,
+    "strict_press": 105
+   },
+   "wave_num": 1,
+   "week_labels": null,
+   "week_range": "Wk 1-4"
+  },
+  {
+   "days_override": null,
+   "phase": null,
+   "training_maxes": {
+    "back_squat": 230,
+    "bench_press": 160,
+    "deadlift": 295,
+    "front_squat": 220,
+    "power_clean": 160,
+    "strict_press": 110
+   },
+   "wave_num": 2,
+   "week_labels": null,
+   "week_range": "Wk 5-8"
+  },
+  {
+   "days_override": null,
+   "phase": null,
+   "training_maxes": {
+    "back_squat": 240,
+    "bench_press": 165,
+    "deadlift": 305,
+    "front_squat": 230,
+    "power_clean": 165,
+    "strict_press": 115
+   },
+   "wave_num": 3,
+   "week_labels": null,
+   "week_range": "Wk 9-12"
+  }
+ ],
+ "week_overrides": {},
+ "weekly_schedule": [
+  {
+   "cells": [
+    "Mon",
+    "Strength A — Squat main + Press accessory + pulling"
+   ]
+  },
+  {
+   "cells": [
+    "Tue",
+    "MAF aerobic — build 30 → 60 min over the cycle"
+   ]
+  },
+  {
+   "cells": [
+    "Wed",
+    "Strength B — Bench main + Squat light + rows"
+   ]
+  },
+  {
+   "cells": [
+    "Thu",
+    "MAF aerobic (Wk 1-6) → 30/30 intervals (Wk 7-12) + Hangboard #1"
+   ]
+  },
+  {
+   "cells": [
+    "Fri",
+    "Strength C — Deadlift main + Bench light + Power Clean speed"
+   ]
+  },
+  {
+   "cells": [
+    "Sat",
+    "Long pack hike (60 → 120 min @ 25-35#) + Hangboard #2"
+   ]
+  },
+  {
+   "cells": [
+    "Sun",
+    "Rest"
+   ]
+  }
+ ]
+}

@@ -29,6 +29,20 @@ TemplateName = Literal["531_bbb", "rat6", "juggernaut", "tactical_barbell_operat
 # The macrocycle program model the agent selects for an athlete.
 ProgramModel = Literal["hybrid_531", "linear_novice", "marathon_block"]
 BlockKind = Literal["main", "accessory", "note"]
+# Movement pattern a block loads. Used to apply injury restrictions deterministically.
+MovementPattern = Literal[
+    "squat",
+    "hinge",
+    "press",
+    "overhead",
+    "pull",
+    "hang",
+    "carry",
+    "run",
+    "ruck",
+    "jump",
+    "aerobic",
+]
 
 
 class EstimatedOneRepMax(BaseModel):
@@ -112,6 +126,10 @@ class TrainingBlock(BaseModel):
     lift_key: LiftKey | None = None
     accessory_sets: list[WorkSet] | None = None
     note: str | None = None
+    patterns: list[MovementPattern] = Field(
+        default_factory=list,
+        description="Movement patterns this block loads; drives injury restrictions.",
+    )
 
 
 class TrainingDay(BaseModel):
